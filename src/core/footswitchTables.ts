@@ -7,7 +7,8 @@
 //    Payload: u16 LE mode (0 Patch, 1 Stomp, 2 User), 18 bytes this app never
 //    touches (kept as read), then 20 action codes at payload[20].
 //  - Code index: (fs-1)*2 + (0 tap | 1 hold) for 0..15 (FS1..FS8), then 16..19
-//    are the combos FS1+5, FS2+6, FS3+7, FS4+8.
+//    are the dual-footswitch combos FS1+5, FS5+6, FS6+7, FS7+8. Source: Valeton
+//    manual V1.8.0 (Footswitch Setting, Dual FS) and the pedal's own screen.
 //  - The active mode is the u16 LE at payload[0x30] of the 0x1007 record.
 //  - Write: one frame per changed code, SysExCodec.buildFsFunction.
 //
@@ -65,12 +66,15 @@ export type FsRecordInfo =
   | { kind: 'tap' | 'hold'; fs: number }
   | { kind: 'combo'; combo: number; label: string };
 
+/** Valeton manual V1.8.0 (Footswitch Setting, Dual FS) and the pedal's own screen. */
+export const FS_COMBO_LABELS = ['FS1 + FS5', 'FS5 + FS6', 'FS6 + FS7', 'FS7 + FS8'] as const;
+
 export function describeFsRecord(record: number): FsRecordInfo {
   if (record < 16) {
     return { kind: record % 2 === 0 ? 'tap' : 'hold', fs: Math.floor(record / 2) + 1 };
   }
   const combo = record - 16;
-  return { kind: 'combo', combo, label: `FS${combo + 1} + FS${combo + 5}` };
+  return { kind: 'combo', combo, label: FS_COMBO_LABELS[combo] ?? `Combo ${combo + 1}` };
 }
 
 export interface FsMenuItem {

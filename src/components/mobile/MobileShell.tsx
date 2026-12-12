@@ -9,6 +9,8 @@ import { DrumMachinePanel } from '@/components/board/DrumMachinePanel';
 import { FxLoopArrows } from '@/components/FxLoopArrows';
 import { FxScenarioPicker } from '@/components/FxScenarioPicker';
 import { FootswitchTablesPanel } from '@/components/FootswitchTablesPanel';
+import { useFsDraftGuard } from '@/components/useFsDraftGuard';
+import { DiscardFsPrompt } from '@/components/ui/DiscardFsPrompt';
 import { PatchDetailsPanel } from '@/components/PatchDetailsPanel';
 import { ControllerPanel } from '@/components/ControllerPanel';
 import { FootswitchPanel } from '@/components/FootswitchPanel';
@@ -126,6 +128,8 @@ export default function MobileShell({
   const [tab, setTab] = useState<MobileTab>('chain');
   const [sheet, setSheet] = useState<Sheet>(null);
   const [patchTab, setPatchTab] = useState<PatchSettingsTab>('exp');
+
+  const fsGuard = useFsDraftGuard(sheet === 'patch', patchTab, () => setSheet(null), selectPatchTab);
 
   function selectPatchTab(id: string) {
     if (id === 'details' || id === 'exp' || id === 'ctrl' || id === 'fsmap' || id === 'bulk') {
@@ -373,12 +377,12 @@ export default function MobileShell({
       {/* One per-patch settings sheet, mirroring the desktop PATCH SETTINGS
           drawer's tabs: EXP assignment (+ live test row), CTRL footswitch
           masks, bulk apply. */}
-      <MobileSheet open={sheet === 'patch'} onClose={() => setSheet(null)} title="Patch Settings">
+      <MobileSheet open={sheet === 'patch'} onClose={fsGuard.requestClose} title="Patch Settings">
         <Tabs
           tabs={PATCH_SETTINGS_TABS}
           active={patchTab}
           ariaLabel="Patch settings sections"
-          onSelect={selectPatchTab}
+          onSelect={fsGuard.requestTab}
         />
         <div role="tabpanel" className="pt-4">
           {patchTab === 'details' && (
@@ -412,6 +416,7 @@ export default function MobileShell({
               connected={connected}
               read={onReadFootswitchTables}
               write={onWriteFootswitchChanges}
+              onPendingChange={fsGuard.setPending}
             />
           )}
           {patchTab === 'bulk' && (
@@ -424,6 +429,9 @@ export default function MobileShell({
             />
           )}
         </div>
+        {fsGuard.ask && (
+          <DiscardFsPrompt onKeep={fsGuard.keepEditing} onDiscard={fsGuard.discard} />
+        )}
       </MobileSheet>
     </div>
   );

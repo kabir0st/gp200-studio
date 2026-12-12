@@ -1066,7 +1066,7 @@ export const SysExCodec = {
     return this.buildFsFunction(1, (fs - 1) * 2 + holdBit, actionId);
   },
 
-  /** FS combo target in Stomp mode: combo 0..3 = FS1+5..FS4+8 (capture: fs-combination-set-none). */
+  /** FS combo target in Stomp mode: combo 0..3 = FS1+5, FS5+6, FS6+7, FS7+8 (Valeton manual V1.8.0, Dual FS, and the pedal's own screen) (capture: fs-combination-set-none). */
   buildFsCombo(comboIndex: number, actionId: number): Uint8Array {
     return this.buildFsFunction(1, 16 + (comboIndex & 0x03), actionId);
   },
