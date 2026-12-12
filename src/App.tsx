@@ -564,7 +564,7 @@ function App() {
     bulkCancelRef.current = false;
     setBulkProgress({ done: 0, total: slots.length });
     const entries: ZipEntry[] = [];
-    let failed = 0;
+    const failed: number[] = [];
     try {
       for (let i = 0; i < slots.length; i++) {
         if (bulkCancelRef.current) break;
@@ -575,9 +575,11 @@ function App() {
             name: slotFilename(slot, pulled.patchName),
             data: new Uint8Array(new PRSTEncoder().encode({ ...pulled, slotIndex: slot })),
           });
-        } catch {
-          // Skip unreadable slots (e.g. factory 249–255) but keep going.
-          failed++;
+        } catch (err) {
+          // Keep going, but remember which slot: a backup with a patch missing
+          // has to say which one (#12).
+          console.warn(`[GP-200] bulk export: ${SysExCodec.slotToLabel(slot)} failed`, err);
+          failed.push(slot);
         }
         setBulkProgress({ done: i + 1, total: slots.length });
       }
@@ -585,8 +587,13 @@ function App() {
         downloadBlob(createZip(entries), 'gp200-patches.zip');
         track('preset_export', { scope: 'bulk' });
       }
-      if (failed > 0) {
-        setLoadError(`Bulk export finished: ${failed} slot(s) could not be read`);
+      if (failed.length > 0) {
+        setLoadError(
+          `Export is incomplete: ${entries.length} patches saved, ${failed.length} could not be `
+          + `read (${failed.map((slot) => SysExCodec.slotToLabel(slot)).join(', ')})`,
+        );
+      } else {
+        setLoadError(null);
       }
     } finally {
       setBulkProgress(null);
@@ -1078,6 +1085,8 @@ function App() {
         onImportFile={handleFile}
         onExportRequest={() => setShowExportDialog(true)}
         userIrNames={midiDevice.userIrNames}
+        errorMessage={loadError}
+        onDismissError={() => setLoadError(null)}
       />
 
       {slotBrowserMode && (

@@ -1404,3 +1404,23 @@ describe('SysExCodec: control records in device dumps', () => {
     expect(preset.ctrlAssignments![0].blockMask).toBe(0x7FF);
   });
 });
+
+describe('SysExCodec: non-finite params in device dumps (#12)', () => {
+  it('reads a patch whose unused param slots hold NaN or Infinity', () => {
+    const decoded = buildDecodedPreset('Spicy Bass', 90);
+    const view = new DataView(decoded.buffer);
+    // The positions reported for effect 0x00000001, plus an Infinity.
+    for (const param of [4, 6, 10, 12]) {
+      view.setFloat32(120 + 12 + param * 4, Number.NaN, true);
+    }
+    view.setFloat32(120 + 72 + 12 + 14 * 4, Number.POSITIVE_INFINITY, true);
+
+    const preset = SysExCodec.parseReadChunks(buildFakeChunks(decoded, 90));
+
+    expect(preset.patchName).toBe('Spicy Bass');
+    for (const param of [4, 6, 10, 12]) expect(preset.effects[0].params[param]).toBe(0);
+    expect(preset.effects[1].params[14]).toBe(0);
+    // Real values on either side are untouched.
+    expect(preset.effects[1].params[0]).toBe(10);
+  });
+});

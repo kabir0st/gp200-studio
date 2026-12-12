@@ -187,4 +187,12 @@ describe('PatchManagerSheet: selection and arrange', () => {
     fireEvent.click(screen.getByText('Clean'));
     expect(screen.getByRole('button', { name: '▲ UP' })).toBeDisabled();
   });
+
+  it('shows a failed action inside the sheet, where the overlay cannot hide it', () => {
+    const onDismissError = vi.fn();
+    renderSheet({ errorMessage: 'Export is incomplete: 15A, 15C', onDismissError });
+    expect(screen.getByRole('alert').textContent).toContain('15A, 15C');
+    fireEvent.click(screen.getByLabelText('Dismiss error'));
+    expect(onDismissError).toHaveBeenCalledOnce();
+  });
 });

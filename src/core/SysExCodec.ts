@@ -228,7 +228,11 @@ export const SysExCodec = {
       const effectId = view.getUint32(base + 8, true);
       const params: number[] = [];
       for (let p = 0; p < 15; p++) {
-        params.push(view.getFloat32(base + 12 + p * 4, true));
+        // Param slots the effect doesn't use can hold NaN on the pedal, factory
+        // patches included. Zod rejects NaN, so one of them used to fail the
+        // whole read (#12). Same substitution PRSTDecoder makes for files.
+        const raw = view.getFloat32(base + 12 + p * 4, true);
+        params.push(Number.isFinite(raw) ? raw : 0);
       }
       effects.push({ slotIndex, enabled, effectId, params });
     }

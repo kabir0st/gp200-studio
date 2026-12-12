@@ -49,6 +49,10 @@ export interface PatchManagerSheetProps {
   onExportRequest: () => void;
   /** User-IR slot names enumerated at connect (30 entries; empty offline). */
   userIrNames: string[];
+  /** Why the last patch action failed. Shown in the sheet because the app's own
+   *  error banner sits behind this dialog's overlay. */
+  errorMessage?: string | null;
+  onDismissError?: () => void;
 }
 
 function bankSlotsOf(slot: number): number[] {
@@ -89,6 +93,8 @@ export function PatchManagerSheet({
   onImportFile,
   onExportRequest,
   userIrNames,
+  errorMessage = null,
+  onDismissError,
 }: PatchManagerSheetProps) {
   // Anchor + extras. The anchor is what every single-slot action acts on, so
   // multi-select sits on top of those buttons without changing them.
@@ -386,6 +392,25 @@ export function PatchManagerSheet({
           onActivate={handleActivateFromPicker}
         />
       </div>
+
+      {errorMessage && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 px-4 py-2 flex-shrink-0 font-mono-display text-caption"
+          style={{
+            borderTop: '1px solid var(--accent-red, #c05050)',
+            background: 'rgba(192,80,80,0.06)',
+            color: 'var(--accent-red, #c05050)',
+          }}
+        >
+          <span className="flex-1 max-h-24 overflow-y-auto">{errorMessage}</span>
+          {onDismissError && (
+            <button type="button" onClick={onDismissError} aria-label="Dismiss error">
+              ✕
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Selected-slot actions */}
       <div

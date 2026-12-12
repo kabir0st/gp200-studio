@@ -41,9 +41,12 @@ export function PatchesBody() {
         </li>
       </List>
       <p>
-        You can also bulk-export the selected bank, or all 256 patches, to a
-        single <code>.zip</code> , a full backup of your pedal in one file, and
-        the thing to do before running{' '}
+        You can also export several patches at once to a single{' '}
+        <code>.zip</code>: shift-click a second slot for a range, or ctrl-click
+        (cmd-click on a Mac) to pick slots one at a time, then press{' '}
+        <strong>EXPORT SELECTED</strong>. <strong>EXPORT BANK</strong> takes the
+        selected bank, and <strong>EXPORT ALL</strong> takes all 256: a full
+        backup of your pedal in one file, and the thing to do before running{' '}
         <A href="/guide/bulk-apply">Bulk Apply</A>. The top bar's{' '}
         <strong>LOAD</strong> and <strong>SAVE AS</strong> use a slot picker to
         pull a patch into the editor or write the current patch to a chosen slot.
