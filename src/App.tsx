@@ -40,7 +40,13 @@ import { ExportPresetDialog } from '@/components/ExportPresetDialog';
 import { PatchManagerSheet } from '@/components/PatchManagerSheet';
 import { createDefaultPreset } from '@/core/defaultPreset';
 import { slotFilename, type SlotWrite } from '@/core/patchBackup';
-import { describeOutcome, slotLabels, type SlotWriteOutcome } from '@/core/slotBatch';
+import {
+  describeMoveOutcome,
+  describeOutcome,
+  slotLabels,
+  type SlotWriteOutcome,
+} from '@/core/slotBatch';
+import { slotAfterMove } from '@/core/slotOrder';
 import { slotsForScope, type BulkApplyRequest, type BulkScope } from '@/core/bulkApply';
 import { SysExCodec } from '@/core/SysExCodec';
 import { track } from '@/core/analytics';
@@ -631,6 +637,46 @@ function App() {
     }
   }
 
+  // Rearranging patches, from the manager's preview. True when the pedal was
+  // touched, so the preview can start over from what is there now.
+  async function handleMoveSlots(order: number[], backup: boolean): Promise<boolean> {
+    const activeSlot = activeSlotRef.current;
+    setLoadError(null);
+    setBatchNotice(null);
+    let outcome: Awaited<ReturnType<typeof slotBatch.moveSlots>>;
+    try {
+      await importDoneRef.current;
+      // Rejects only before the first write: later failures are in the outcome.
+      outcome = await slotBatch.moveSlots(order, backup);
+    } catch (err) {
+      setLoadError(`Nothing was moved: ${errorText(err)}`);
+      resumeNameLoading();
+      return false;
+    }
+    const { complete, message } = describeMoveOutcome(outcome);
+    if (outcome.held !== null && outcome.heldPreset) {
+      setClipboard({
+        preset: outcome.heldPreset,
+        label: SysExCodec.slotToLabel(outcome.held),
+      });
+    }
+    const touched = outcome.written.length + outcome.failed.length > 0;
+    try {
+      // The player's patch may have moved: follow it, and show it as stored.
+      if (touched && activeSlot !== null) {
+        const target = slotAfterMove(order, outcome.written, activeSlot);
+        midiDevice.sendSlotChange(target);
+        await new Promise((settle) => setTimeout(settle, 200));
+        await reloadSlot(target);
+      }
+    } finally {
+      if (complete) setBatchNotice(message);
+      else setLoadError(message);
+      resumeNameLoading();
+    }
+    return touched;
+  }
+
   // A whole-patch write leaves the pedal on the slot it wrote. The editor has to
   // follow, or SAVE would store that patch under the old one's name.
   function showWritten(stored: GP200Preset) {
@@ -1145,6 +1191,7 @@ function App() {
         onCancelBulk={slotBatch.cancel}
         onImportToSlot={handleImportToSlot}
         onWriteSlots={handleWriteSlots}
+        onMoveSlots={handleMoveSlots}
         onCopySlot={handleCopySlot}
         onPasteToSlot={handlePasteToSlot}
         onSwapSlots={handleSwapSlots}

@@ -2294,6 +2294,79 @@
   letter-spacing: 0.08em;
 }
 
+/* rearranging (only when the host passes `reorder`) */
+.patch-picker .pp-row {
+  position: relative;
+}
+.patch-picker .pp-grip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  margin: -6px 0 -6px -6px;
+  align-self: stretch;
+  min-height: 32px;
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.patch-picker .pp-row.dragging {
+  opacity: 0.45;
+  user-select: none;
+}
+.patch-picker .pp-row.moved .pp-badge {
+  background: color-mix(in srgb, var(--pp-accent) 14%, transparent);
+  color: var(--pp-accent);
+}
+.patch-picker .pp-moved {
+  flex-shrink: 0;
+  color: var(--pp-accent);
+  font-family: var(--font-jetbrains-mono), monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.patch-picker .pp-row.drop-before::before,
+.patch-picker .pp-row.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--pp-accent);
+  pointer-events: none;
+}
+.patch-picker .pp-row.drop-before::before {
+  top: -3px;
+}
+.patch-picker .pp-row.drop-after::after {
+  bottom: -3px;
+}
+.pp-ghost {
+  position: fixed;
+  z-index: 10000;
+  max-width: 240px;
+  padding: 6px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  font-family: var(--font-jetbrains-mono), monospace;
+  font-size: 13px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 @media (max-width: 640px) {
   .patch-picker .pp-body {
     grid-template-columns: 1fr;
@@ -2308,6 +2381,11 @@
   }
   .patch-picker .pp-cat {
     flex-shrink: 0;
+  }
+  .patch-picker .pp-grip {
+    width: 32px;
+    min-height: 40px;
+    margin-left: -8px;
   }
 }
 

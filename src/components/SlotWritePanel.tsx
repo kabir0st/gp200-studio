@@ -1,16 +1,24 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { SysExCodec } from '@/core/SysExCodec';
-import type { WritePlan } from '@/core/patchBackup';
+import type { RejectedFile } from '@/core/patchBackup';
+
+/** What the panel lists: each slot and the name of the patch going there. */
+export interface ListedWrites {
+  writes: { slot: number; preset: { patchName: string } }[];
+  rejected: RejectedFile[];
+}
 
 interface SlotWritePanelProps {
   title: string;
-  plan: WritePlan;
+  plan: ListedWrites;
   presetNames: (string | null)[];
   /** False while the pedal is away or busy. */
   canWrite: boolean;
   onConfirm: (backup: boolean) => void;
   onCancel: () => void;
+  /** Shown under the list. */
+  note?: string;
 }
 
 /**
@@ -25,6 +33,7 @@ export function SlotWritePanel({
   canWrite,
   onConfirm,
   onCancel,
+  note,
 }: SlotWritePanelProps) {
   const [backup, setBackup] = useState(true);
   const { writes, rejected } = plan;
@@ -77,6 +86,7 @@ export function SlotWritePanel({
             />
             <span>Download a backup of these slots first</span>
           </label>
+          {note && <p style={{ color: 'var(--text-muted)' }}>{note}</p>}
           <p style={{ color: 'var(--text-muted)' }}>
             Edits you haven’t saved on the current patch will be lost.
           </p>

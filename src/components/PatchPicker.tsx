@@ -1,5 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { SysExCodec } from '@/core/SysExCodec';
+import { useRowDrag } from '@/hooks/useRowDrag';
+
+export interface PatchPickerReorder {
+  /** Rows whose patch is not where the pedal has it. */
+  moved: ReadonlySet<number>;
+  /** Rows were dragged: `draggedSlot` is the row the drag started on. */
+  onMove: (draggedSlot: number, insertBefore: number) => void;
+  /** Alt+Up / Alt+Down on a focused row. */
+  onNudge: (delta: -1 | 1) => void;
+  disabled?: boolean;
+}
 
 export interface PatchPickerProps {
   presetNames: (string | null)[];
@@ -14,6 +26,8 @@ export interface PatchPickerProps {
   onSelect: (slot: number, modifiers?: { shift: boolean; toggle: boolean }) => void;
   /** double-click / Enter confirm */
   onActivate?: (slot: number) => void;
+  /** Turns on drag and keyboard rearranging. Without it the list only selects. */
+  reorder?: PatchPickerReorder;
 }
 
 interface PatchRow {
@@ -100,6 +114,7 @@ export function PatchPicker({
   multiSelected,
   onSelect,
   onActivate,
+  reorder,
 }: PatchPickerProps) {
   const rows = useMemo(() => buildRows(presetNames), [presetNames]);
   const categories = useMemo(() => buildBankCategories(rows), [rows]);
@@ -112,6 +127,19 @@ export function PatchPicker({
   const [query, setQuery] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<HTMLButtonElement>(null);
+  const latestSelected = useRef(selected);
+  useEffect(() => {
+    latestSelected.current = selected;
+  });
+
+  const { drag, start: startDrag, consumeClick } = useRowDrag({
+    listRef,
+    enabled: reorder !== undefined && !reorder.disabled,
+    onBegin: (slot) => {
+      if (slot !== selected && !multiSelected?.has(slot)) onSelect(slot);
+    },
+    onDrop: (slot, insertBefore) => reorder?.onMove(slot, insertBefore),
+  });
 
   // bring the selected (or current) slot into view when the list first renders
   useEffect(() => {
@@ -142,6 +170,18 @@ export function PatchPicker({
   function handleListKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
     if (!keys.includes(event.key)) return;
+    if (reorder && event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      if (reorder.disabled) return;
+      reorder.onNudge(event.key === 'ArrowUp' ? -1 : 1);
+      // the host re-renders with the new order first; then follow the anchor
+      setTimeout(() => {
+        const anchor = latestSelected.current;
+        if (anchor === null) return;
+        listRef.current?.querySelector<HTMLElement>(`.pp-row[data-slot="${anchor}"]`)?.focus();
+      }, 0);
+      return;
+    }
     const foundRows = listRef.current?.querySelectorAll<HTMLButtonElement>('.pp-row');
     const buttons = [...(foundRows ?? [])];
     if (buttons.length === 0) return;
@@ -154,6 +194,24 @@ export function PatchPicker({
       End: buttons.length - 1,
     };
     buttons[targets[event.key]]?.focus();
+  }
+
+  const dragged = drag === null ? null : draggedSlots(drag.slot, selected, multiSelected);
+  let dropRow: { slot: number; after: boolean } | null = null;
+  if (drag?.insertBefore != null) {
+    if (visibleRows.some((row) => row.slot === drag.insertBefore)) {
+      dropRow = { slot: drag.insertBefore, after: false };
+    } else {
+      const before = visibleRows.filter((row) => row.slot < drag.insertBefore!);
+      const last = before[before.length - 1];
+      if (last) dropRow = { slot: last.slot, after: true };
+    }
+  }
+  let ghostLabel = '';
+  if (drag && dragged) {
+    ghostLabel = dragged.size > 1
+      ? `${dragged.size} patches`
+      : (rows[drag.slot].name ?? SysExCodec.slotToLabel(drag.slot));
   }
 
   return (
@@ -200,6 +258,12 @@ export function PatchPicker({
                 const rowClasses = ['pp-row'];
                 if (isSelected) rowClasses.push('selected');
                 if (isCurrent) rowClasses.push('current');
+                const isMoved = reorder?.moved.has(row.slot) ?? false;
+                if (isMoved) rowClasses.push('moved');
+                if (dragged?.has(row.slot)) rowClasses.push('dragging');
+                if (dropRow?.slot === row.slot) {
+                  rowClasses.push(dropRow.after ? 'drop-after' : 'drop-before');
+                }
                 return (
                   <button
                     key={row.slot}
@@ -210,16 +274,23 @@ export function PatchPicker({
                       }
                     }}
                     className={rowClasses.join(' ')}
+                    data-slot={row.slot}
                     aria-current={isAnchor}
                     aria-selected={isSelected}
-                    onClick={(event) => onSelect(row.slot, {
-                      shift: event.shiftKey,
-                      toggle: event.ctrlKey || event.metaKey,
-                    })}
+                    onPointerDown={reorder ? (event) => startDrag(event, row.slot) : undefined}
+                    onClick={(event) => {
+                      if (consumeClick()) return;
+                      onSelect(row.slot, {
+                        shift: event.shiftKey,
+                        toggle: event.ctrlKey || event.metaKey,
+                      });
+                    }}
                     onDoubleClick={() => handleActivate(row.slot)}
                   >
+                    {reorder && <span className="pp-grip" aria-hidden="true">⠿</span>}
                     <span className="pp-badge">{row.label}</span>
                     <span className="pp-name">{slotName(row.name, namesLoadProgress)}</span>
+                    {isMoved && <span className="pp-moved" title="Not in this place on the pedal yet">moved</span>}
                     {isCurrent && <span className="pp-now">NOW</span>}
                   </button>
                 );
@@ -228,6 +299,25 @@ export function PatchPicker({
           ))}
         </div>
       </div>
+      {drag && dragged && createPortal(
+        <div className="pp-ghost" style={{ left: drag.x + 14, top: drag.y + 10 }}>
+          {ghostLabel}
+        </div>,
+        document.body,
+      )}
     </div>
   );
+}
+
+/** The rows a drag moves: the whole selection when it started on one of them. */
+function draggedSlots(
+  slot: number,
+  selected: number | null,
+  multiSelected: ReadonlySet<number> | undefined,
+): Set<number> {
+  const inSelection = slot === selected || (multiSelected?.has(slot) ?? false);
+  if (!inSelection) return new Set([slot]);
+  const all = new Set(multiSelected);
+  if (selected !== null) all.add(selected);
+  return all;
 }
