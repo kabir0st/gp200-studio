@@ -10,3 +10,4 @@ export { MockPedal, seededRandom } from './mockPedal';
 export type { MockPedalOptions } from './mockPedal';
 export * from './catalog';
 export * from './guardedWrite';
+export { createWebMidiTransport } from './webMidiTransport';
