@@ -1132,6 +1132,7 @@ function App() {
     drumMachine: drumMachine,
     sendCC: midiDevice.sendCC,
     deviceState: midiDevice.deviceState,
+    globalEq: midiDevice.globalEq,
     canCopyCtrl: (preset?.ctrlAssignments?.length ?? 0) > 0,
     onBulkApply: handleBulkApply,
     bulkApplyProgress: midiDevice.bulkApplyProgress ?? slotBatch.progress,

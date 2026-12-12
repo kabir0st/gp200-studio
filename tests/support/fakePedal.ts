@@ -40,6 +40,12 @@ import type { GP200Preset } from '@/core/types';
  *    the pedal answers no query for about 1.5 s after the last frame (it was 1
  *    to 2 s on a GP-200, 2026-12). A new message starting at offset 0 restarts
  *    the assembly; a full upload right after a partial one worked.
+ *  - The Global EQ is 31 float32 in the state dump (record 0x1004) and its master
+ *    ON/OFF the u16 at offset 0x3A of record 0x1007. One float is written by a
+ *    0x1005 frame (index, float32), the master by 0x1008 id 0x1E; both are echoed
+ *    verbatim and a turned knob on the pedal sends the same frame unasked. The
+ *    layout and frames come from VLTN-Tone-Studio and have not been seen on this
+ *    pedal yet.
  *  - The 10 SnapTone slots answer the same query with record 0x1012 and the same
  *    reply layout (default name "SnapTone", flag 1 = never loaded; the flag rule is
  *    only confirmed for User IRs). Preset them through `snapToneSlots`.
@@ -86,6 +92,20 @@ export const SEED_FS_TABLES: Record<0 | 1 | 2, number[]> = {
   1: [12, 10, 11, 9, 1, 5, 2, 7, 3, 20, 4, 0, 23, 10, 24, 9, 0, 0, 0, 0],
   2: new Array(20).fill(0),
 };
+
+/** The manual's defaults in this app's map of the 31 floats (see src/core/globalEq.ts). */
+export function seedGlobalEq(): number[] {
+  const f = new Array<number>(31).fill(0);
+  for (const i of [0, 7, 11, 15, 19, 27]) f[i] = 1;
+  f[1] = 19;
+  [8, 12, 16, 20].forEach((i, n) => { f[i] = [100, 500, 1000, 5000][n]; });
+  for (const i of [2, 9, 13, 17, 21, 29]) f[i] = 0.71;
+  f[3] = 1; f[4] = 20; f[5] = 0.71; f[6] = 0;
+  f[23] = 1; f[24] = 20000; f[25] = 0.71; f[26] = 0;
+  f[28] = 20000;
+  f[30] = 50;
+  return f.map((v) => Math.fround(v));
+}
 
 const IR_SLOTS = 20;
 const SNAPTONE_SLOTS = 10;
@@ -156,6 +176,19 @@ export class FakePedal {
   readonly garbleFsWrites = new Map<number, number>();
   /** 1-based numbers of the footswitch-mode writes to ignore. */
   readonly dropFsModeWrites = new Set<number>();
+  /** The Global EQ as the pedal holds it: 31 floats (float32 values) and the master switch. */
+  readonly globalEq: number[] = seedGlobalEq();
+  globalEqMaster = true;
+  /** Every Global EQ float write received, in order; applied=false if dropped. */
+  readonly globalEqWrites: { index: number; value: number; applied: boolean }[] = [];
+  /** Every Global EQ master write received (the value sent), in order. */
+  readonly globalEqMasterWrites: { on: boolean; applied: boolean }[] = [];
+  /** 1-based numbers of the Global EQ float writes to ignore (no change, no echo). */
+  readonly dropGlobalEqWrites = new Set<number>();
+  /** Global EQ float write number -> the value stored instead of the one sent. */
+  readonly garbleGlobalEqWrites = new Map<number, number>();
+  /** Ignore every Global EQ master write. */
+  dropGlobalEqMaster = false;
   /** State dump requests received, answered or not. */
   stateDumpRequests = 0;
   /** Answer this many state dump requests, then go silent; null = always answer. */
@@ -336,6 +369,7 @@ export class FakePedal {
     const general = new Uint8Array(72);
     general[4] = this.current;
     general[0x30] = this.activeFsMode;
+    general[0x3A] = this.globalEqMaster ? 1 : 0;
     record(0x1007, general);
     for (const [index, name] of [[1, 'Rock'], [2, 'Pop']] as const) {
       const style = new Uint8Array(20);
@@ -343,6 +377,10 @@ export class FakePedal {
       style.set([...name].map((char) => char.charCodeAt(0)), 4);
       record(0x000a, style);
     }
+    const eq = new Uint8Array(124);
+    const eqView = new DataView(eq.buffer);
+    this.globalEq.forEach((value, i) => eqView.setFloat32(4 * i, value, true));
+    record(0x1004, eq);
     for (const mode of [0, 1, 2] as const) {
       const table = new Uint8Array(40);
       table[0] = mode;
@@ -383,6 +421,38 @@ export class FakePedal {
     return false;
   }
 
+  /** A Global EQ float write (0x1005) or master write (0x1008 at word 0x1E). */
+  private globalEqWrite(message: Uint8Array, frame: Uint8Array): boolean {
+    const type = message[0] | (message[1] << 8);
+    if (type === 0x1005 && message.length === 12) {
+      const index = message[4] | (message[5] << 8);
+      const value = new DataView(message.buffer, message.byteOffset, message.byteLength).getFloat32(8, true);
+      const nth = this.globalEqWrites.length + 1;
+      const applied = index < 31 && !this.dropGlobalEqWrites.has(nth);
+      this.globalEqWrites.push({ index, value, applied });
+      if (!applied) return true;
+      this.globalEq[index] = Math.fround(this.garbleGlobalEqWrites.get(nth) ?? value);
+      this.emit([frame]);
+      return true;
+    }
+    if (type === 0x1008 && message[4] === 0x1E && message[5] === 0) {
+      const on = (message[6] | (message[7] << 8)) !== 0;
+      const applied = !this.dropGlobalEqMaster;
+      this.globalEqMasterWrites.push({ on, applied });
+      if (!applied) return true;
+      this.globalEqMaster = on;
+      this.emit([frame]);
+      return true;
+    }
+    return false;
+  }
+
+  /** The player turns a Global EQ knob on the pedal: the value changes and the pedal tells the app. */
+  setGlobalEqOnPedal(index: number, value: number) {
+    this.globalEq[index] = Math.fround(value);
+    this.emit([SysExCodec.buildGlobalEqWrite(index, value)]);
+  }
+
   private act(cmd: number, message: Uint8Array, frame: Uint8Array) {
     const type = message[0] | (message[1] << 8);
     if (cmd === 0x11) {
@@ -411,6 +481,7 @@ export class FakePedal {
       return;
     }
     if (this.footswitchWrite(message, frame)) return;
+    if (this.globalEqWrite(message, frame)) return;
     if (type === 0x1008 && message[4] === 0) {
       this.select(message[6]);
       return;

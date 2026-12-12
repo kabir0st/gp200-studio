@@ -7,6 +7,8 @@ import { COFFEE_URL } from '@/components/Credits';
 import { AudioMeters } from '@/components/board/AudioMeters';
 import { RemotePanel } from '@/components/board/RemotePanel';
 import { DeviceStatePanel } from '@/components/board/DeviceStatePanel';
+import { GlobalEqPanel } from '@/components/GlobalEqPanel';
+import type { UseGlobalEqReturn } from '@/hooks/useGlobalEq';
 import type { DeviceStateDump } from '@/core/SysExCodec';
 import { MobileKnob } from './MobileKnob';
 import { FocusRail } from './FocusRail';
@@ -33,6 +35,7 @@ interface DeviceScreenProps {
   onCloseRequest: () => void;
   sendCC: (command: CCCommand | CCCommand[]) => void;
   deviceState: DeviceStateDump | null;
+  globalEq: UseGlobalEqReturn;
 }
 
 /**
@@ -78,6 +81,7 @@ export function DeviceScreen({
   onCloseRequest,
   sendCC,
   deviceState,
+  globalEq,
 }: DeviceScreenProps) {
   const slotLabel = currentSlot === null ? null : SysExCodec.slotToLabel(currentSlot);
   // Device tuner toggle (CC58), mirrors BoardTopBar's local best-effort state:
@@ -178,6 +182,10 @@ export function DeviceScreen({
 
       <MobileRack title="MIDI Remote">
         <RemotePanel connected={connected} sendCC={sendCC} />
+      </MobileRack>
+
+      <MobileRack title="Global EQ">
+        <GlobalEqPanel connected={connected} eq={globalEq} />
       </MobileRack>
 
       <MobileRack title="Device State">
