@@ -691,7 +691,7 @@ export function PatchManagerSheet({
       )}
 
       {/* Patch browser */}
-      <div className="flex-1 min-h-0 flex flex-col px-2 pb-2">
+      <div className="flex-1 min-h-[70dvh] sm:min-h-0 flex flex-col px-2 pb-2">
         <PatchPicker
           presetNames={previewNames}
           namesLoadProgress={namesLoadProgress}

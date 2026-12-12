@@ -78,7 +78,7 @@ export function SetListToolbar({ setLists, onStatus }: SetListToolbarProps) {
           <>
             <input
               aria-label="List name"
-              className={`${FIELD} flex-1 min-w-0`}
+              className={`${FIELD} flex-1 min-w-[12rem]`}
               style={FIELD_STYLE}
               value={name}
               maxLength={LIMITS.listName}
@@ -96,7 +96,7 @@ export function SetListToolbar({ setLists, onStatus }: SetListToolbarProps) {
           <>
             <select
               aria-label="Set list"
-              className={`${FIELD} flex-1 min-w-0`}
+              className={`${FIELD} flex-1 min-w-[12rem]`}
               style={FIELD_STYLE}
               value={activeList?.id ?? ''}
               disabled={data.lists.length === 0}

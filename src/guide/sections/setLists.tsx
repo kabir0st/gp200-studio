@@ -121,7 +121,8 @@ export function SetListsBody() {
         Press the star on a patch row to mark it as a favourite. In the{' '}
         <strong>PATCHES</strong> tab, the <strong>FAVOURITE</strong> button does
         it for the whole selection. Favourites are saved in the browser the same
-        way as set lists, and the same name warnings apply to them.
+        way as set lists. A star belongs to the slot, not to the patch: if you
+        rearrange patches, the star stays on the slot where you put it.
       </p>
 
       <H2>Filters</H2>
