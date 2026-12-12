@@ -481,6 +481,28 @@ function UserIrBody({ onClose, connected, readSlots, upload, uploading, setUploa
                   />
                   <span>Soft fade-out when the end is cut off</span>
                 </label>
+                {ir.quiet && !options.makeLouder && (
+                  <p role="note" className="text-caption" style={secondary}>
+                    <strong>This IR is quiet:</strong> its highest peak is{' '}
+                    {Math.abs(20 * Math.log10(ir.sourcePeak)).toFixed(1)} dB below full level.
+                    Tick &quot;Make it louder&quot; below to add {ir.headroomDb.toFixed(1)} dB.
+                  </p>
+                )}
+                <label className="flex items-start gap-2 min-h-10 py-1 text-caption" style={secondary}>
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 w-5 h-5 shrink-0"
+                    checked={options.makeLouder}
+                    disabled={uploading || ir.headroomDb <= 0}
+                    onChange={(e) => setOptions({ ...options, makeLouder: e.target.checked })}
+                  />
+                  <span>
+                    Make it louder
+                    {ir.headroomDb > 0
+                      ? `: raise it by ${ir.headroomDb.toFixed(1)} dB so its highest peak just fits`
+                      : ' (not needed: this IR already uses the full range)'}
+                  </span>
+                </label>
               </section>
 
               {/* 3. summary */}
