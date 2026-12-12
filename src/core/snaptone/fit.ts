@@ -41,6 +41,9 @@
  *     re-fitted jointly with the curve. The cost is the weighted unexplained share of
  *     y's power, sum_k [S_yy - |S_yu|^2 / (S_uu + lambda)] / sum_k S_yy, which needs
  *     no time-domain convolution, only one FFT pair per two frames.
+ *     With the default budget the search is joint: biquadA's high-pass corner (20..1500 Hz) and a smooth +-24 dB
+ *     correction of arr1's target at six knots (PRE_EQ_KNOTS_HZ) are searched together with the drive(s) and alpha
+ *     (preEqEvals), because what the clipper sees decides how well a high-gain model can be matched.
  *  7. arr2 = IFFT of H2 / |F| (F's magnitude undone up to +6 dB and below 7 kHz, see
  *     fixedResponseCorrection), causal 1024 taps with the last 128 faded out (the energy
  *     beyond the cut is reported). Everything is rounded to float32 as the blob will
@@ -66,7 +69,7 @@ import { namTarget, renderThrough, type FitTarget } from './target.ts';
 export interface FitOptions extends FitExcitationOptions {
   /** Skip the curve search: curve set as transparent as the form allows, alpha 0 (a "linear only" SnapTone). */
   linearOnly?: boolean;
-  /** Budget of objective evaluations for the curve/alpha search (default 90). */
+  /** Budget of objective evaluations for the curve/alpha search (default 90; with the joint pre-curve search on it caps that search's budget instead, unless preEqEvals is given). */
   maxEvals?: number;
   /** FFT size of the frames (power of two, default 4096). */
   fftSize?: number;
@@ -98,6 +101,15 @@ export interface FitOptions extends FitExcitationOptions {
    * most drive pedals do and a 128-tap arr1 cannot resolve a 100+ Hz corner at 44.1 kHz.
    */
   biquadA?: 'identity' | 'highpass';
+  /**
+   * Budget of objective evaluations for the joint search of the PRE-curve filters together with the drive (default
+   * PRE_EQ_EVALS = 240; 0 = the old search: drive and alpha only, biquadA fixed at the detected high-pass). The pre-curve
+   * EQ decides what the clipper sees, and the NAM's small-signal response is a poor guide to it for high-gain models: the
+   * search moves biquadA's high-pass corner (20..1500 Hz) and adds a smooth correction of +-24 dB at six knots
+   * (PRE_EQ_KNOTS_HZ) to arr1's target, against the same training cost the drive is searched with (arr2 is re-solved for
+   * every candidate). Measured: up to 5 dB better held-out error on a clean model, 2 dB on a very high-gain one.
+   */
+  preEqEvals?: number;
   /** Reuse an already rendered training pair (same length; for tests and the quality script). */
   trained?: { excitation: Excitation; output: Float64Array };
 }
@@ -121,6 +133,8 @@ export interface FitReport {
   highpass: { fc: number; q: number } | null;
   /** biquadA (pre-curve) high-pass, or null for identity. */
   highpassA: { fc: number; q: number } | null;
+  /** Result of the joint pre-curve EQ search: biquadA's high-pass corner (Hz) and the arr1 knot gains in dB at PRE_EQ_KNOTS_HZ; null when the search was off. */
+  preEq: { fc: number; knotsDb: number[] } | null;
   /** Error-to-signal ratio in dB of the finished chain on the training signal (no gain correction), all levels pooled, and per level. */
   trainEsrDb: number;
   trainEsrByLevel: FitLevelError[];
@@ -409,6 +423,14 @@ export function renderTraining(target: FitTarget, h: SnapToneHypothesis, opts: F
 }
 
 const TAPS1 = SNAPTONE.ARR1_TAPS;
+/** Knots (Hz) of the pre-curve EQ correction searched by the fit (piecewise linear in dB over log frequency, flat beyond the ends). */
+export const PRE_EQ_KNOTS_HZ: readonly number[] = [60, 150, 350, 800, 2000, 5000];
+/** Largest correction at a knot (dB, either way). */
+const PRE_EQ_LIMIT_DB = 24;
+/** Range of biquadA's searched high-pass corner (Hz). */
+const PRE_HP_RANGE_HZ = [20, 1500] as const;
+/** Default budget of the joint pre-curve search (evaluations of the training cost, about 25 ms each in node). */
+export const PRE_EQ_EVALS = 240;
 
 /** Fit a SnapTone to a NAM model (see the file header). */
 export function fitSnapTone(model: NamModel, hypothesis: SnapToneHypothesis = DEFAULT_HYPOTHESIS, opts: FitOptions = {}, onProgress?: FitProgress): FitResult {
@@ -463,7 +485,7 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
   }
   const hpA: HighpassFit | null = h.order.includes('biquadA') && aMode === 'highpass' ? detected : null;
   const biquadB = hp ? frBiquad(hp.coeffs) : IDENTITY_BIQUAD;
-  const biquadA = hpA ? frBiquad(hpA.coeffs) : IDENTITY_BIQUAD;
+  let biquadA = hpA ? frBiquad(hpA.coeffs) : IDENTITY_BIQUAD;
 
   // ---- broad EQ target (log magnitude on the n/2+1 bins) with the high-pass divided out
   const binHz = fs / n;
@@ -487,11 +509,26 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
   const designN = 2048, stride = n / designN;
   const logMdesign = new Float64Array(designN / 2 + 1);
   for (let k = 0; k <= designN / 2; k++) logMdesign[k] = logM[Math.min(half - 1, k * stride)];
-  const designIr1 = (alpha: number): Float32Array => {
+  const eqBasis = (eq: ArrayLike<number>): Float64Array => {
+    const o = new Float64Array(designN / 2 + 1);
+    const lk = PRE_EQ_KNOTS_HZ.map((f) => Math.log2(f));
+    for (let k = 1; k < o.length; k++) {
+      const l = Math.log2((k * fs) / designN);
+      let v: number;
+      if (l <= lk[0]) v = eq[0];
+      else if (l >= lk[lk.length - 1]) v = eq[lk.length - 1];
+      else { let i = 0; while (l > lk[i + 1]) i++; const t = (l - lk[i]) / (lk[i + 1] - lk[i]); v = eq[i] * (1 - t) + eq[i + 1] * t; }
+      o[k] = (v * Math.LN10) / 20;
+    }
+    o[0] = o[1];
+    return o;
+  };
+  const designIr1 = (alpha: number, eq?: ArrayLike<number>): Float32Array => {
     const out = new Float32Array(TAPS1);
-    if (!h.order.includes('ir1') || alpha <= 0) { out[0] = 1; return out; }
+    if (!h.order.includes('ir1') || (alpha <= 0 && !eq)) { out[0] = 1; return out; }
     const scaled = new Float64Array(logMdesign.length);
-    for (let k = 0; k < scaled.length; k++) scaled[k] = alpha * logMdesign[k];
+    const eb = eq ? eqBasis(eq) : null;
+    for (let k = 0; k < scaled.length; k++) scaled[k] = alpha * logMdesign[k] + (eb ? eb[k] : 0);
     const ir = minPhaseFromLogMag(scaled, designN, TAPS1, 24);
     for (let i = 0; i < TAPS1; i++) out[i] = ir[i];
     return out;
@@ -506,10 +543,14 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
   const rest = stageList.slice(lead);
 
   const blobFor = (theta: readonly number[]): number[] => form.toBlobNumbers(theta).map(Math.fround);
-  const buildU = (theta: readonly number[], ir1: Float32Array): Float64Array => {
+  /** The signal at the curve's output; `bqA` replaces biquadA (the cached leading stages are then recomputed). */
+  const buildU = (theta: readonly number[], ir1: Float32Array, bqA?: BiquadCoeffs): Float64Array => {
     let sig = prefix;
     const blob = blobFor(theta);
-    for (const st of rest) {
+    let seq = rest;
+    if (bqA) { sig = xs; seq = ['biquadA', ...rest]; }
+    for (const st of seq) {
+      if (st === 'biquadA' && bqA) { sig = biquadFilter(bqA, sig); continue; }
       if (st === 'biquadA') sig = biquadFilter(biquadA, sig);
       else if (st === 'biquadB') sig = biquadFilter(biquadB, sig);
       else if (st === 'ir1') sig = fftConvolve(ir1, sig);
@@ -548,6 +589,11 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
   const evalV = (v: Float64Array): number => cost(buildU(toTheta(v), designIr1(v[dim - 1])));
 
   let best: Float64Array;
+  let preBest: Float64Array | null = null;
+  // the joint pre-curve search needs biquadA and arr1 in the chain and a high-pass biquadA
+  const preBudget = !opts.linearOnly && h.order.includes('biquadA') && h.order.includes('ir1') && aMode === 'highpass' ? (opts.preEqEvals ?? Math.min(PRE_EQ_EVALS, opts.maxEvals ?? PRE_EQ_EVALS)) : 0;
+  const preQ = hpA ? hpA.q : Math.SQRT1_2;
+  const preBiquadA = (lnFc: number): BiquadCoeffs => frBiquad(highpassBiquad(Math.exp(lnFc), preQ, fs));
   if (opts.linearOnly || (specs.length === 0 && !h.order.includes('ir1'))) {
     best = new Float64Array(dim);
     specs.forEach((s, i) => { best[i] = s.log ? Math.log(form.transparent[i]) : form.transparent[i]; });
@@ -568,17 +614,44 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
       if (c < bestScan) { bestScan = c; best = v; }
       progress(0.55 + 0.15 * ((gi + 1) / grid.length), 'searching the curve');
     }
-    const remaining = Math.max(dim + 2, maxEvals - grid.length);
-    const res = nelderMead(evalV, best, step, lo, hi, remaining, evals);
-    if (res.fx < bestScan) best = res.x;
+    if (!preBudget) {
+      const remaining = Math.max(dim + 2, maxEvals - grid.length);
+      const res = nelderMead(evalV, best, step, lo, hi, remaining, evals);
+      if (res.fx < bestScan) best = res.x;
+    } else {
+      // Joint search: drive(s), alpha, biquadA's high-pass corner and the arr1 knots (vector layout:
+      // theta..., alpha, ln(corner), knot dB...). Three Nelder-Mead rounds, each restarted from the best point with a smaller simplex.
+      const base = dim, nk = PRE_EQ_KNOTS_HZ.length, dim2 = dim + 1 + nk;
+      const x0 = new Float64Array(dim2);
+      x0.set(best);
+      x0[base] = Math.log(Math.min(PRE_HP_RANGE_HZ[1], Math.max(PRE_HP_RANGE_HZ[0], hpA ? hpA.fc : PRE_HP_RANGE_HZ[0])));
+      const lo2 = new Float64Array(dim2), hi2 = new Float64Array(dim2), st2 = new Float64Array(dim2);
+      lo2.set(lo); hi2.set(hi); st2.set(step);
+      lo2[base] = Math.log(PRE_HP_RANGE_HZ[0]); hi2[base] = Math.log(PRE_HP_RANGE_HZ[1]); st2[base] = 0.4;
+      for (let i = 0; i < nk; i++) { lo2[base + 1 + i] = -PRE_EQ_LIMIT_DB; hi2[base + 1 + i] = PRE_EQ_LIMIT_DB; st2[base + 1 + i] = 6; }
+      const ev2 = (v: Float64Array): number => cost(buildU(toTheta(v), designIr1(v[dim - 1], v.subarray(base + 1)), preBiquadA(v[base])));
+      let cur: { x: Float64Array; fx: number } = { x: x0, fx: ev2(x0) };
+      let used = 1;
+      const rounds = 3;
+      for (let r = 0; r < rounds && used < preBudget; r++) {
+        const per = Math.floor((preBudget - used) / (rounds - r));
+        const rr = nelderMead(ev2, cur.x, st2.map((v) => v / (1 + r)), lo2, hi2, per, evals);
+        used += per;
+        if (rr.fx < cur.fx) cur = rr;
+      }
+      preBest = cur.x;
+      best = cur.x.slice(0, dim);
+    }
     progress(0.9, 'solving arr2');
   }
 
   // ---- final arr2 (closed form at the best point)
   const theta = toTheta(best);
   const alpha = best[dim - 1];
-  const arr1 = designIr1(alpha);
-  const u = buildU(theta, arr1);
+  let bqOverride: BiquadCoeffs | undefined;
+  if (preBest) { biquadA = preBiquadA(preBest[dim]); bqOverride = biquadA; }
+  const arr1 = designIr1(alpha, preBest ? preBest.subarray(dim + 1) : undefined);
+  const u = buildU(theta, arr1, bqOverride);
   frames.accumulate(u, suu, sre, sim, null);
   let mean = 0;
   for (let k = 1; k < half; k++) mean += suu[k];
@@ -642,7 +715,8 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
       curve: curveNumbers,
       alpha,
       highpass: hp ? { fc: hp.fc, q: hp.q } : null,
-      highpassA: hpA ? { fc: hpA.fc, q: hpA.q } : null,
+      highpassA: preBest ? { fc: Math.exp(preBest[dim]), q: preQ } : hpA ? { fc: hpA.fc, q: hpA.q } : null,
+      preEq: preBest ? { fc: Math.exp(preBest[dim]), knotsDb: Array.from(preBest.subarray(dim + 1)) } : null,
       trainEsrDb: esrAll,
       trainEsrByLevel: esrByLevel,
       arr2TruncationDb: truncDb,

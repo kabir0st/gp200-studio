@@ -149,14 +149,16 @@ export const CURVE_FORMS: readonly CurveForm[] = [FORM_EXPSAT, FORM_EXPSAT_SYM, 
 
 /**
  * MEASURED HYPOTHESIS (the default): order biquadA, arr1, curve, biquadB, arr2, then F; exponential
- * saturator curve with ONE shared drive (symmetric: FORM_EXPSAT_SYM; the asymmetric FORM_EXPSAT gained
- * 1.1 dB train ESR on BossWN-a2 and at most 0.1 dB on the other five test models, at 1.5x the search
- * time, so it is opt-in); polarity +1; 44.1 kHz. inputScale = outputScale = 1 assumes digital level in = NAM
+ * saturator curve with SEPARATE drives for the two polarities (FORM_EXPSAT; the measured form, asymmetric curves
+ * were verified on the pedal). With the pre-curve EQ searched jointly with the drives (fit.ts), the asymmetric curve
+ * gains 3.4/3.7 dB held-out on BossWN-a2, 0.6/1.0 dB on core_a2 and 0.4/0.8 dB on dover (best-gain ESR, model, e6
+ * guitar at -14/-24 dBFS) and 0 +-0.3 dB on the others, at the same fit time; the symmetric form stays available
+ * (FORM_EXPSAT_SYM). Polarity +1; 44.1 kHz. inputScale = outputScale = 1 assumes digital level in = NAM
  * input level (UNVERIFIED calibration). Everything above about 6 kHz is approximate (see pedalFixed.ts).
  */
 export const MEASURED_HYPOTHESIS: Readonly<SnapToneHypothesis> = Object.freeze<SnapToneHypothesis>({
   order: DEFAULT_ORDER,
-  curveForm: FORM_EXPSAT_SYM,
+  curveForm: FORM_EXPSAT,
   inputScale: 1,
   outputScale: 1,
   polarity: 1,

@@ -51,7 +51,23 @@ export class FFT {
       }
     }
     const sgn = inverse ? -1 : 1;
-    for (let len = 2; len <= n; len <<= 1) {
+    // first two stages by hand (twiddles 1 and -+i need no multiplication)
+    for (let i = 0; i < n; i += 2) {
+      const xr = re[i + 1], xi = im[i + 1];
+      re[i + 1] = re[i] - xr; im[i + 1] = im[i] - xi;
+      re[i] += xr; im[i] += xi;
+    }
+    if (n >= 4) {
+      for (let i = 0; i < n; i += 4) {
+        re[i + 2] = re[i] - re[i + 2]; im[i + 2] = im[i] - im[i + 2];
+        re[i] = 2 * re[i] - re[i + 2]; im[i] = 2 * im[i] - im[i + 2];
+        // twiddle (-i) forward, (+i) inverse applied to element i+3
+        const xr = sgn * im[i + 3], xi = -sgn * re[i + 3];
+        re[i + 3] = re[i + 1] - xr; im[i + 3] = im[i + 1] - xi;
+        re[i + 1] += xr; im[i + 1] += xi;
+      }
+    }
+    for (let len = n >= 4 ? 8 : 4; len <= n; len <<= 1) {
       const half = len >> 1, step = n / len;
       for (let i = 0; i < n; i += len) {
         for (let k = 0, t = 0; k < half; k++, t += step) {
@@ -84,17 +100,21 @@ export const nextPow2 = (n: number): number => {
 export function fftConvolve(h: ArrayLike<number>, x: ArrayLike<number>): Float64Array {
   const y = new Float64Array(x.length);
   if (h.length === 0 || x.length === 0) return y;
-  const size = Math.max(64, nextPow2(4 * h.length));
+  const size = Math.max(64, nextPow2(8 * h.length));
   const block = size - h.length + 1;
   const fft = FFT.of(size);
   const hr = new Float64Array(size), hi = new Float64Array(size);
   for (let i = 0; i < h.length; i++) hr[i] = h[i];
   fft.transform(hr, hi);
   const xr = new Float64Array(size), xi = new Float64Array(size);
-  for (let start = 0; start < x.length; start += block) {
+  // two blocks per transform pair: block A in the real part, block B in the imaginary part (h is real, so they stay apart)
+  for (let start = 0; start < x.length; start += 2 * block) {
     xr.fill(0); xi.fill(0);
-    const len = Math.min(block, x.length - start);
-    for (let i = 0; i < len; i++) xr[i] = x[start + i];
+    const lenA = Math.min(block, x.length - start);
+    for (let i = 0; i < lenA; i++) xr[i] = x[start + i];
+    const startB = start + block;
+    const lenB = Math.max(0, Math.min(block, x.length - startB));
+    for (let i = 0; i < lenB; i++) xi[i] = x[startB + i];
     fft.transform(xr, xi);
     for (let i = 0; i < size; i++) {
       const r = xr[i] * hr[i] - xi[i] * hi[i];
@@ -102,8 +122,12 @@ export function fftConvolve(h: ArrayLike<number>, x: ArrayLike<number>): Float64
       xr[i] = r;
     }
     fft.transform(xr, xi, true);
-    const end = Math.min(x.length, start + len + h.length - 1);
-    for (let i = start; i < end; i++) y[i] += xr[i - start];
+    const endA = Math.min(x.length, start + lenA + h.length - 1);
+    for (let i = start; i < endA; i++) y[i] += xr[i - start];
+    if (lenB > 0) {
+      const endB = Math.min(x.length, startB + lenB + h.length - 1);
+      for (let i = startB; i < endB; i++) y[i] += xi[i - startB];
+    }
   }
   return y;
 }

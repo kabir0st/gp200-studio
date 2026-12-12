@@ -95,6 +95,26 @@ describe('dsp helpers', () => {
     FFT.of(n).transform(re, im, true);
     for (let i = 0; i < n; i++) expect(re[i]).toBeCloseTo(re0[i], 12);
   });
+  it('FFT of every small size (the first two stages are unrolled) matches a direct complex DFT, both directions', () => {
+    const r = mulberry32(5);
+    for (const n of [2, 4, 8, 16]) {
+      const re = Float64Array.from({ length: n }, () => r() - 0.5), im = Float64Array.from({ length: n }, () => r() - 0.5);
+      const re0 = re.slice(), im0 = im.slice();
+      FFT.of(n).transform(re, im);
+      for (let k = 0; k < n; k++) {
+        let sr = 0, si = 0;
+        for (let t = 0; t < n; t++) {
+          const w = (-2 * Math.PI * k * t) / n;
+          sr += re0[t] * Math.cos(w) - im0[t] * Math.sin(w);
+          si += re0[t] * Math.sin(w) + im0[t] * Math.cos(w);
+        }
+        expect(re[k]).toBeCloseTo(sr, 10);
+        expect(im[k]).toBeCloseTo(si, 10);
+      }
+      FFT.of(n).transform(re, im, true);
+      for (let i = 0; i < n; i++) { expect(re[i]).toBeCloseTo(re0[i], 12); expect(im[i]).toBeCloseTo(im0[i], 12); }
+    }
+  });
   it('fftConvolve equals direct convolution', () => {
     const r = mulberry32(9);
     const h = Float64Array.from({ length: 300 }, () => r() - 0.5), x = Float64Array.from({ length: 5000 }, () => r() - 0.5);
@@ -102,6 +122,11 @@ describe('dsp helpers', () => {
     let worst = 0;
     for (let i = 0; i < x.length; i++) worst = Math.max(worst, Math.abs(a[i] - b[i]));
     expect(worst).toBeLessThan(1e-10);
+    // an odd number of blocks and a signal shorter than one block
+    for (const len of [1100, 9, 2049]) {
+      const xs = x.subarray(0, len), p = fftConvolve(h.subarray(0, 129), xs), q = firDirect(h.subarray(0, 129), xs);
+      for (let i = 0; i < len; i++) expect(Math.abs(p[i] - q[i])).toBeLessThan(1e-10);
+    }
   });
   it('minPhaseFromLogMag reproduces a smooth magnitude', () => {
     const n = 2048;

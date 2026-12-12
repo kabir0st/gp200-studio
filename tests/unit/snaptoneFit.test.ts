@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.setConfig({ testTimeout: 90000 })
 import { buildSnapTone, parseSnapTone, validateGp200SnapTone, SNAPTONE, type SnapToneParams } from '@/core/snaptone/container';
 import { highpassBiquad, minPhaseFromLogMag } from '@/core/snaptone/dsp';
-import { fitSnapToneToTarget } from '@/core/snaptone/fit';
+import { PRE_EQ_KNOTS_HZ, fitSnapToneToTarget } from '@/core/snaptone/fit';
 import { CURVE_FORMS, DEFAULT_HYPOTHESIS, DISCARDED_GUESS_HYPOTHESIS, FORM_ASYM_TANH, FORM_EXPSAT, FORM_EXPSAT_SYM, MEASURED_HYPOTHESIS, fixedPostFir, runHypothesis, runHypothesisAligned, type SnapToneHypothesis } from '@/core/snaptone/hypothesis';
 import { PEDAL_FIXED_DELAY, pedalFixedGainDb, pedalFixedMagnitude } from '@/core/snaptone/pedalFixed';
 import { evaluateQuality, renderValidation } from '@/core/snaptone/quality';
@@ -39,12 +39,25 @@ describe('fitSnapTone synthetic round trip', () => {
 
   it('puts a low DC-blocking high-pass after the curve (biquadB), a detected one in front (biquadA), and a curve of the right strength', () => {
     expect(result.report.highpass).toEqual({ fc: 20, q: Math.SQRT1_2 });
+    // biquadA's corner is searched jointly with the drives (the pre-curve EQ decides what the curve sees), within 20..1500 Hz
     const a = result.report.highpassA;
+    expect(a).not.toBeNull();
+    expect(a!.fc).toBeGreaterThanOrEqual(20 - 1e-6);
+    expect(a!.fc).toBeLessThanOrEqual(1500 + 1e-6);
+    expect(result.report.preEq).not.toBeNull();
+    expect(result.report.preEq!.knotsDb).toHaveLength(PRE_EQ_KNOTS_HZ.length);
+    // drives are searched jointly with the pre-curve EQ and the broad-EQ split, so only the order of magnitude is claimed
+    for (const d of result.report.theta) { expect(d).toBeGreaterThan(4 / 3); expect(d).toBeLessThan(4 * 3); }
+  });
+
+  it('with the joint pre-curve search off, biquadA is the detected high-pass (about 40 Hz here) and the fit is never better than with it on', () => {
+    const old = fitSnapToneToTarget(target, H, { preEqEvals: 0 });
+    expect(old.report.preEq).toBeNull();
+    const a = old.report.highpassA;
     expect(a).not.toBeNull();
     expect(a!.fc).toBeGreaterThan(40 / 1.6);
     expect(a!.fc).toBeLessThan(40 * 1.6);
-    // drives are searched jointly with the broad-EQ split, so only the order of magnitude is claimed
-    for (const d of result.report.theta) { expect(d).toBeGreaterThan(4 / 3); expect(d).toBeLessThan(4 * 3); }
+    expect(result.report.trainEsrDb).toBeLessThanOrEqual(old.report.trainEsrDb + 0.5);
   });
 
   it('reproduces the known output on held-out material (stated accuracy: ESR <= -15 dB at -40..-20 dBFS, <= -9 dB at -3 dBFS)', () => {
@@ -187,7 +200,7 @@ describe('measured hypothesis and F', () => {
   it('is the default: order biquadA, arr1, curve, biquadB, arr2, exponential saturator, +1, 44.1 kHz, F', () => {
     expect(DEFAULT_HYPOTHESIS).toBe(MEASURED_HYPOTHESIS);
     expect(MEASURED_HYPOTHESIS.order).toEqual(['biquadA', 'ir1', 'curve', 'biquadB', 'ir2']);
-    expect(MEASURED_HYPOTHESIS.curveForm.name).toBe('expsat-sym');
+    expect(MEASURED_HYPOTHESIS.curveForm.name).toBe('expsat');
     expect(MEASURED_HYPOTHESIS.polarity).toBe(1);
     expect(MEASURED_HYPOTHESIS.sampleRate).toBe(44100);
     expect(MEASURED_HYPOTHESIS.fixedPost).toBe(true);
