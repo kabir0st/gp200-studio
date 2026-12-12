@@ -40,7 +40,7 @@ const LEGACY_IDS = [
 
 describe('guide manifest', () => {
   it('has one entry per original guide section', () => {
-    expect(GUIDE_SECTIONS).toHaveLength(17);
+    expect(GUIDE_SECTIONS).toHaveLength(18);
   });
 
   it('keeps the original anchor ids, in order', () => {
