@@ -10,6 +10,7 @@ import { LooperBody } from './looper';
 import { DrumsBody } from './drums';
 import { RemoteBody } from './remote';
 import { PatchesBody } from './patches';
+import { IrLoaderBody } from './irLoader';
 import { ConnectBody } from './connect';
 import { FilesBody } from './files';
 import { RequirementsBody } from './requirements';
@@ -35,6 +36,7 @@ export const SECTION_BODIES: Readonly<Record<string, ComponentType>> = {
   'drum-machine': DrumsBody,
   'midi-remote': RemoteBody,
   'managing-patches': PatchesBody,
+  'load-ir-from-wav': IrLoaderBody,
   'connect-gp-200': ConnectBody,
   'prst-files': FilesBody,
   requirements: RequirementsBody,

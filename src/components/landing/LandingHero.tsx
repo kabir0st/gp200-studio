@@ -117,7 +117,7 @@ export function LandingHero({
           </div>
 
           {/* A real anchor in the prerendered markup: this is the only crawlable
-              edge from the home page into the guide's fourteen indexable URLs,
+              edge from the home page into the guide's fifteen indexable URLs,
               so a crawler that runs no JavaScript still follows it. */}
           <a className="lp-guide-link lp-anim" href="/guide">
             Read the guide →

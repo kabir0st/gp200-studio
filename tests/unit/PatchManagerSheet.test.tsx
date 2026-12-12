@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PatchManagerSheet } from '@/components/PatchManagerSheet';
 import { PRSTEncoder } from '@/core/PRSTEncoder';
 import { createDefaultPreset } from '@/core/defaultPreset';
@@ -39,6 +39,8 @@ function renderSheet(overrides: Partial<Parameters<typeof PatchManagerSheet>[0]>
     onImportFile: vi.fn(),
     onExportRequest: vi.fn(),
     userIrNames: [] as string[],
+    onReadUserIrSlots: vi.fn().mockResolvedValue([]),
+    onUploadUserIr: vi.fn(),
     ...overrides,
   };
   const utils = render(<PatchManagerSheet {...props} />);
@@ -166,6 +168,29 @@ describe('PatchManagerSheet', () => {
     fireEvent.click(toggle);
     expect(screen.getByText('My 4x12')).toBeTruthy();
     expect(screen.getAllByText('User IR')).toHaveLength(2);
+  });
+
+  it('splits the 30 names into 20 User IRs and 10 read-only SnapTones', () => {
+    const names = [
+      ...Array.from({ length: 20 }, (_, i) => `IR ${i + 1}`),
+      ...Array.from({ length: 10 }, (_, i) => `Snap ${i + 1}`),
+    ];
+    renderSheet({ userIrNames: names });
+    fireEvent.click(screen.getByText(/USER IRS \(20\)/));
+    expect(screen.getByText(/SNAPTONES \(10\)/)).toBeTruthy();
+    expect(within(screen.getByLabelText('User IRs')).getAllByRole('listitem')).toHaveLength(20);
+    expect(within(screen.getByLabelText('SnapTones')).getByText('Snap 10')).toBeTruthy();
+    expect(within(screen.getByLabelText('User IRs')).queryByText('Snap 1')).toBeNull();
+  });
+
+  it('opens the IR loader from its button, and only when connected', async () => {
+    const { props } = renderSheet({ userIrNames: ['A', 'B'] });
+    fireEvent.click(screen.getByRole('button', { name: /Load IR from WAV/ }));
+    expect(screen.getByRole('button', { name: 'Choose WAV file' })).toBeTruthy();
+    await waitFor(() => expect(props.onReadUserIrSlots).toHaveBeenCalled());
+    cleanup();
+    renderSheet({ connected: false, userIrNames: ['A'] });
+    expect(screen.queryByRole('button', { name: /Load IR from WAV/ })).toBeNull();
   });
 
   it('hides the User-IR section offline and when the sweep returned nothing', () => {

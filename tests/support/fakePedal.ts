@@ -24,6 +24,22 @@ import type { GP200Preset } from '@/core/types';
  *  - The three footswitch tables and the active mode are in the state dump
  *    (0x100e x3, 0x1007), written one code per 0x100f frame, which the pedal
  *    echoes verbatim (all verified on a GP-200). A write it drops is not echoed.
+ *  - The 20 User IR slots answer a single-frame name query (cmd 0x11, record
+ *    0x1009, slot in the data) with one frame (cmd 0x12, [9]=0x1C) holding
+ *    {u16 slot, u16 flag, u32 sum, 16 byte name}; slots 20 and up stay silent.
+ *    A never-loaded slot reads "User IR" with flag 1; after an upload it reads
+ *    the uploaded name with flag 0 (verified on a GP-200, 2026-12). The
+ *    editor's connect sweep (same record, reference payload) is not answered.
+ *  - A User IR upload is one 4124 byte message (record 0x100a, 4120 bytes: u16
+ *    slot, u16 0, u32 sum of the 4096 PCM bytes, 16 byte name, 1024 x int32) in
+ *    35 frames. Wrong slot, length or sum and it is ignored silently. About
+ *    200 ms after the last frame the pedal sends one frame ([9]=0x0C) with
+ *    record 0x100b {u16 slot, u16 status}, status 1 = stored (verified on a
+ *    GP-200, 2026-12).
+ *  - When an upload's frames stop short of its length, nothing is stored and
+ *    the pedal answers no query for about 1.5 s after the last frame (it was 1
+ *    to 2 s on a GP-200, 2026-12). A new message starting at offset 0 restarts
+ *    the assembly; a full upload right after a partial one worked.
  *  - Selecting the slot the pedal is already on does not reload it, and
  *    writing the active slot leaves the edit buffer stale.
  */
@@ -62,9 +78,28 @@ export const SEED_FS_TABLES: Record<0 | 1 | 2, number[]> = {
   2: new Array(20).fill(0),
 };
 
+const IR_SLOTS = 20;
+const IR_SAMPLES = 1024;
+/** Decoded bytes per frame of an IR upload. */
+const IR_FRAME_BYTES = 120;
+/** How long a half-received IR upload keeps the pedal from answering queries. */
+const IR_DEAF_MS = 1500;
+/** The pedal's confirmation of an upload comes about this long after the last frame. */
+const IR_RESULT_DELAY_MS = 150;
+
 export interface FakePedalOptions {
   /** Upload bursts to drop before accepting one, to exercise the retry. */
   dropUploads?: number;
+  /** Status the pedal answers an IR upload with; anything but 1 stores nothing. */
+  irStatus?: number;
+  /** Store a User IR but never confirm it. */
+  silentIrResult?: boolean;
+  /** Never answer a User IR name query. */
+  silentIrNameReads?: boolean;
+  /** 1-based numbers of the frames of a User IR upload to lose. */
+  dropIrFrames?: Iterable<number>;
+  /** User IR slots whose uploads are ignored. */
+  irFailSlots?: Iterable<number>;
 }
 
 export class FakePedal {
@@ -110,13 +145,34 @@ export class FakePedal {
   /** Answer this many state dump requests, then go silent; null = always answer. */
   answerStateDumps: number | null = null;
 
+  /** The 20 User IR slots as the pedal holds them: name, and the flag (1 = never loaded). */
+  readonly irSlots: { name: string; flag: number }[] = Array.from(
+    { length: IR_SLOTS }, () => ({ name: 'User IR', flag: 1 }),
+  );
+  /** The samples last stored in each User IR slot. */
+  readonly irSamples: Int32Array[] = Array.from({ length: IR_SLOTS }, () => new Int32Array(IR_SAMPLES));
+  /** Slots asked for their name, in order, answered or not. */
+  readonly irNameQueries: number[] = [];
+  /** Completed User IR uploads received, accepted or not. */
+  readonly irUploads: { slot: number; name: string; accepted: boolean }[] = [];
+  irStatus: number;
+  silentIrResult: boolean;
+  silentIrNameReads: boolean;
+  readonly dropIrFrames: Set<number>;
+  readonly irFailSlots: Set<number>;
+
   private deafUntil = 0;
-  private partial: { length: number; bytes: number[] } | null = null;
+  private partial: { length: number; bytes: number[]; ir: boolean; lastAt: number } | null = null;
   private replying = false;
   private noise = 1;
 
   constructor(options: FakePedalOptions = {}) {
     this.dropUploads = options.dropUploads ?? 0;
+    this.irStatus = options.irStatus ?? 1;
+    this.silentIrResult = options.silentIrResult ?? false;
+    this.silentIrNameReads = options.silentIrNameReads ?? false;
+    this.dropIrFrames = new Set(options.dropIrFrames ?? []);
+    this.irFailSlots = new Set(options.irFailSlots ?? []);
     this.slots = Array.from({ length: 256 }, (_, slot) => (
       dumpOf({ ...createDefaultPreset(), patchName: `Patch ${slot}` }, slot)
     ));
@@ -168,6 +224,22 @@ export class FakePedal {
     if (Date.now() < this.deafUntil || frame.length > 256) return;
     const cmd = frame[8];
     const sub = frame[9];
+    const length = frame[9] | (frame[10] << 7);
+    const offset = frame[11] | (frame[12] << 7);
+    const data = SysExCodec.nibbleDecode(frame.slice(13, frame.length - 1));
+    const type = data.length >= 2 ? data[0] | (data[1] << 8) : -1;
+    // A User IR upload that stopped short leaves the pedal deaf to queries for a while.
+    const single = offset === 0 && data.length === length;
+    if (single && this.partial?.ir && Date.now() < this.partial.lastAt + IR_DEAF_MS) return;
+    // The editor's connect sweep is the same record with a reference payload after the
+    // slot and flag; this fake plays a pedal with no User IRs there, so only a query
+    // whose payload is all zero past those four bytes is answered.
+    if (cmd === 0x11 && single && type === 0x1009 && data.subarray(8, 28).every((byte) => byte === 0)) {
+      this.irNameQuery(data);
+      return;
+    }
+    const irFrame = cmd === 0x12 && (this.partial?.ir || (offset === 0 && type === 0x100A));
+    if (irFrame && this.dropIrFrames.has(Math.floor(offset / IR_FRAME_BYTES) + 1)) return;
     // Handshake requests, answered by shape rather than content.
     if (cmd === 0x11 && sub === 0x12) return; // enter editor mode: no reply
     if (cmd === 0x11 && sub === 0x0A) {
@@ -186,12 +258,11 @@ export class FakePedal {
       return;
     }
 
-    const length = frame[9] | (frame[10] << 7);
-    const offset = frame[11] | (frame[12] << 7);
-    const data = SysExCodec.nibbleDecode(frame.slice(13, frame.length - 1));
-    if (offset === 0 && !this.partial) this.partial = { length, bytes: [] };
+    // A message starting at offset 0 replaces any half-received one.
+    if (offset === 0) this.partial = { length, bytes: [], ir: irFrame, lastAt: 0 };
     if (!this.partial) return;
     this.partial.bytes.push(...data);
+    this.partial.lastAt = Date.now();
     if (this.partial.bytes.length < this.partial.length) return; // still waiting
     const message = new Uint8Array(this.partial.bytes);
     this.partial = null;
@@ -282,6 +353,10 @@ export class FakePedal {
       this.emit(this.frames(reply), () => { this.replying = false; });
       return;
     }
+    if (cmd === 0x12 && type === 0x100A) {
+      this.irUpload(message);
+      return;
+    }
     if (type === 0x2003) {
       this.save(message);
       return;
@@ -296,6 +371,50 @@ export class FakePedal {
       return;
     }
     this.liveEdit(message);
+  }
+
+  private irNameQuery(message: Uint8Array) {
+    const slot = message[4] | (message[5] << 8);
+    this.irNameQueries.push(slot);
+    if (this.silentIrNameReads || slot >= IR_SLOTS) return;
+    const { name, flag } = this.irSlots[slot];
+    const body = new Uint8Array(24);
+    const view = new DataView(body.buffer);
+    view.setUint16(0, slot, true);
+    view.setUint16(2, flag, true);
+    body.set([...name].slice(0, 15).map((char) => char.charCodeAt(0)), 8);
+    this.emit([this.irRecord(0x1009, body)]);
+  }
+
+  private irRecord(type: number, body: Uint8Array): Uint8Array {
+    const record = new Uint8Array(4 + body.length);
+    record.set([type & 0xFF, type >> 8, body.length & 0xFF, body.length >> 8]);
+    record.set(body, 4);
+    return SysExCodec.buildFrame(0x12, record);
+  }
+
+  /** A whole 0x100a message: checked like the real one, then stored and confirmed. */
+  private irUpload(message: Uint8Array) {
+    const view = new DataView(message.buffer, message.byteOffset, message.byteLength);
+    const slot = view.getUint16(4, true);
+    let name = '';
+    for (let i = 12; i < 28 && message[i] !== 0; i++) name += String.fromCharCode(message[i]);
+    const pcm = message.subarray(28);
+    let sum = 0;
+    for (const byte of pcm) sum += byte;
+    const accepted = message.length === 4124 && view.getUint16(2, true) === 4120
+      && slot < IR_SLOTS && !this.irFailSlots.has(slot) && view.getUint32(8, true) === sum >>> 0;
+    this.irUploads.push({ slot, name, accepted });
+    if (!accepted) return;
+    const stored = this.irStatus === 1;
+    if (stored) {
+      this.irSlots[slot] = { name, flag: 0 };
+      this.irSamples[slot] = new Int32Array(IR_SAMPLES).map((_, i) => view.getInt32(28 + 4 * i, true));
+    }
+    if (this.silentIrResult) return;
+    const body = new Uint8Array(8);
+    body.set([slot & 0xFF, slot >> 8, this.irStatus & 0xFF, this.irStatus >> 8]);
+    setTimeout(() => this.emit([this.irRecord(0x100B, body)]), IR_RESULT_DELAY_MS);
   }
 
   private save(message: Uint8Array) {

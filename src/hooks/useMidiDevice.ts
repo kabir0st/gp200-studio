@@ -32,6 +32,19 @@ import {
   type FsWriteResult,
 } from '@/core/footswitchTables';
 import { fsActionLabel } from '@/core/deviceSettings';
+import {
+  USER_IR_SLOTS,
+  buildIrNameQuery,
+  buildUserIrFrames,
+  parseIrNameReply,
+  parseIrResult,
+  sanitizeIrName,
+} from '@/core/userIr';
+import type {
+  UserIrSlotInfo,
+  UserIrUploadOptions,
+  UserIrUploadResult,
+} from '@/core/userIrDevice';
 import { useMidiSend } from './useMidiSend';
 
 const READ_TIMEOUT_MS = 3000;
@@ -51,7 +64,31 @@ const FS_SETTLE_MS = 300;
 /** Footswitch dump reads: first try, then one more. */
 const FS_READ_ATTEMPTS = 2;
 
+/** User IR name query: how long to wait for the reply, and tries per slot. */
+const IR_NAME_TIMEOUT_MS = 600;
+const IR_NAME_ATTEMPTS = 2;
+/** Gap between the upload's frames (GP-200, 2026-12: 10 ms works, 35 frames in about 0.4 s). */
+const IR_FRAME_GAP_MS = 10;
+/** The pedal confirms about 200 ms after the last frame; give it this long. */
+const IR_RESULT_WAIT_MS = 8000;
+/** After a partial upload the pedal ignores every query for 1 to 2 s (GP-200, 2026-12). */
+const IR_DEAF_WAIT_MS = 2500;
+
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** The record type a single-frame message starts with, or null when it is not one. */
+function firstRecordType(data: Uint8Array): number | null {
+  if (data.length < 18 || data[0] !== 0xF0) return null;
+  const head = SysExCodec.nibbleDecode(data.subarray(13, 17));
+  return head[0] | (head[1] << 8);
+}
+
+/** The pedal's answers to the User IR name query (0x1009) and upload (0x100B). */
+function isUserIrReply(data: Uint8Array): boolean {
+  if (data[8] !== 0x12 || (data[9] !== 0x1C && data[9] !== 0x0C)) return false;
+  const type = firstRecordType(data);
+  return type === 0x1009 || type === 0x100B;
+}
 
 function isSysEx(data: Uint8Array, cmd: number, sub: number): boolean {
   return (
@@ -256,6 +293,22 @@ export interface UseMidiDeviceReturn {
   sendCtrlAssignment: (ctrlIndex: number, blockMask: number, state?: number) => void;
   // Device-global settings (0x12/0x08 settings-write family, docs §0.2)
   sendFsMode: (mode: number) => void;
+  /** Ask the pedal for the names of its 20 User IR slots, one at a time (each
+   *  with one retry). Returns all 20 or throws an Error with a plain message.
+   *  Keeps userIrNames[0..19] in step. Throws while a patch write, a footswitch
+   *  operation or an IR upload is running. */
+  readUserIrSlots: () => Promise<UserIrSlotInfo[]>;
+  /** Load a 1024-sample IR into a User IR slot (0..19), confirm the pedal
+   *  stored it and read its name back. Never throws for a pedal problem: the
+   *  result says what happened, in words for the player. Aborting the signal
+   *  stops between frames; the slot is then read back to say what it holds.
+   *  Refused (status 'failed', nothing sent) while anything else is writing. */
+  uploadUserIr: (
+    slot: number,
+    name: string,
+    samples: Int32Array,
+    options?: UserIrUploadOptions,
+  ) => Promise<UserIrUploadResult>;
   /** Read the three footswitch tables (and the active mode) fresh from the
    *  pedal. Throws an Error with a plain message when the pedal doesn't answer,
    *  the data is malformed, a patch write is running or another footswitch
@@ -431,6 +484,8 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   const patchWritesRef = useRef(0);
   // One footswitch read or write at a time: both take over the input handler.
   const fsBusyRef = useRef(false);
+  // One User IR upload or slot read at a time, likewise.
+  const irBusyRef = useRef(false);
   const fsReadRef = useRef<Promise<FsTables> | null>(null);
   // localStorage cache key for this device's slot names (deviceType + port name),
   // computed during the handshake. null until connected / storage unavailable.
@@ -492,6 +547,10 @@ export function useMidiDevice(): UseMidiDeviceReturn {
       currentSlot: currentSlotRef.current,
     });
     if (tapConsumed) return;
+    // The User IR name reply and upload confirmation: their sub bytes (0x1C,
+    // 0x0C) and lengths look like an assignment answer and an effect-change
+    // frame. They are read by readUserIrSlots / uploadUserIr, nothing else.
+    if (isUserIrReply(data)) return;
     let handled = false;
     // Real-time hardware controls arrive (per current hypothesis) as standard
     // Control Change messages, NOT SysEx, so they must be routed BEFORE the
@@ -1425,6 +1484,224 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [readFsTablesNow, send.sendFsFunction, send.sendFsMode]);
 
+  // User IRs. Names are read with the 0x1009 query (one frame in, one out); an
+  // upload is 35 frames of one message, confirmed by one 0x100B frame. Neither
+  // reply is a patch frame, so both are read with their own input handler.
+
+  /** One name read, retried once. Callers hold irBusyRef. null = no answer. */
+  const readIrName = useCallback(async (slot: number): Promise<{ name: string; flag: number } | null> => {
+    for (let attempt = 0; attempt < IR_NAME_ATTEMPTS; attempt++) {
+      const input = inputRef.current;
+      const output = outputRef.current;
+      if (!input || !output) return null;
+      try {
+        const reply = waitForResponse(
+          input,
+          (d) => d[8] === 0x12 && d[9] === 0x1C && parseIrNameReply(d)?.slot === slot,
+          IR_NAME_TIMEOUT_MS,
+          onMidiMessage,
+        );
+        reply.catch(() => undefined); // a failed send must not leave this unhandled
+        output.send(buildIrNameQuery(slot));
+        const parsed = parseIrNameReply(await reply);
+        if (parsed) return { name: parsed.name, flag: parsed.flag };
+      } catch {
+        // no answer; try once more
+      }
+      await wait(READ_GAP_MS);
+    }
+    return null;
+  }, [onMidiMessage]);
+
+  /** Show `names` (slot -> name) in userIrNames[0..19], leaving the rest alone. */
+  const setIrNames = useCallback((names: Map<number, string>) => {
+    setUserIrNames((prev) => {
+      const next = [...prev];
+      while (next.length < USER_IR_SLOTS) next.push('User IR');
+      for (const [slot, name] of names) next[slot] = name;
+      return next;
+    });
+  }, []);
+
+  const readUserIrSlots = useCallback(async (): Promise<UserIrSlotInfo[]> => {
+    if (!inputRef.current || !outputRef.current) throw new Error('The pedal is not connected.');
+    if (irBusyRef.current) throw new Error('A User IR is already being read or loaded.');
+    if (fsBusyRef.current) {
+      throw new Error('A footswitch change is in progress. Try again once it has finished.');
+    }
+    if (patchWritesRef.current > 0) {
+      throw new Error('A patch is being written to the pedal. Try again once it has finished.');
+    }
+    irBusyRef.current = true;
+    try {
+      return await trackPatchWrite(async () => {
+        await pauseNameLoading();
+        const slots: UserIrSlotInfo[] = [];
+        for (let slot = 0; slot < USER_IR_SLOTS; slot++) {
+          const read = await readIrName(slot);
+          if (!read) throw new Error('The pedal did not answer when asked for its User IR names.');
+          slots.push({ slot, name: read.name, flag: read.flag, empty: read.flag === 1 });
+          await wait(READ_GAP_MS);
+        }
+        setIrNames(new Map(slots.map((info) => [info.slot, info.name])));
+        return slots;
+      });
+    } finally {
+      irBusyRef.current = false;
+    }
+  }, [pauseNameLoading, readIrName, setIrNames, trackPatchWrite]);
+
+  const uploadUserIr = useCallback(async (
+    slot: number,
+    name: string,
+    samples: Int32Array,
+    options: UserIrUploadOptions = {},
+  ): Promise<UserIrUploadResult> => {
+    const where = `slot ${slot + 1}`;
+    const result = (
+      status: UserIrUploadResult['status'], message: string,
+      nameNow: string | null, nameBefore: string | null,
+    ): UserIrUploadResult => ({ status, message, nameNow, nameBefore });
+    const refuse = (message: string) => result('failed', message, null, null);
+    if (!inputRef.current || !outputRef.current) {
+      return refuse('The pedal is not connected, so nothing was sent.');
+    }
+    if (!Number.isInteger(slot) || slot < 0 || slot >= USER_IR_SLOTS) {
+      return refuse(`There is no User IR slot ${slot + 1}; the pedal has ${USER_IR_SLOTS}. Nothing was sent.`);
+    }
+    if (irBusyRef.current) return refuse('Another User IR is still being read or loaded, so nothing was sent.');
+    if (fsBusyRef.current) return refuse('A footswitch change is in progress, so nothing was sent. Try again once it has finished.');
+    if (patchWritesRef.current > 0) {
+      return refuse('A patch is being written to the pedal, so nothing was sent. Try again once it has finished.');
+    }
+    irBusyRef.current = true;
+    let nameBefore: string | null = null;
+    let restore: (() => void) | null = null;
+    try {
+      return await trackPatchWrite(async () => {
+        const sentName = sanitizeIrName(name);
+        const frames = buildUserIrFrames(slot, name, samples);
+        await pauseNameLoading();
+        const input = inputRef.current;
+        const output = outputRef.current;
+        if (!input || !output) return refuse('The pedal is not connected, so nothing was sent.');
+
+        const before = await readIrName(slot);
+        nameBefore = before ? before.name : null;
+
+        // The 0x100B confirmation is listened for from before the first frame.
+        let confirmation: { status: number } | null = null;
+        let onConfirmation: (() => void) | null = null;
+        const handler = (event: { data: unknown }) => {
+          onMidiMessage(event);
+          const data = getBytes(event.data);
+          if (data[8] !== 0x12 || data[9] !== 0x0C) return;
+          const parsed = parseIrResult(data);
+          if (parsed && parsed.slot === slot) {
+            confirmation = { status: parsed.status };
+            onConfirmation?.();
+          }
+        };
+        restore = () => {
+          if (input.onmidimessage === handler) input.onmidimessage = onMidiMessage;
+        };
+        input.onmidimessage = handler;
+        // Echoes of our own traffic stay out of the editor.
+        suppressFxFor(frames.length * IR_FRAME_GAP_MS + IR_RESULT_WAIT_MS);
+
+        let sent = 0;
+        let aborted = false;
+        for (const frame of frames) {
+          if (options.signal?.aborted) { aborted = true; break; }
+          output.send(frame);
+          sent += 1;
+          options.onProgress?.(sent, frames.length);
+          await wait(IR_FRAME_GAP_MS);
+        }
+
+        // Reads below need the plain input handler back.
+        const readNow = async (): Promise<string | null> => {
+          restore?.();
+          const read = await readIrName(slot);
+          if (read) setIrNames(new Map([[slot, read.name]]));
+          return read ? read.name : null;
+        };
+
+        if (aborted) {
+          if (sent > 0) await wait(IR_DEAF_WAIT_MS); // the pedal ignores queries for a while
+          const now = await readNow();
+          if (now === null) {
+            return result('cancelled',
+              `Cancelled. The pedal did not answer afterwards, so ${where} could not be checked; it may be unchanged.`,
+              null, nameBefore);
+          }
+          if (nameBefore !== null && now === nameBefore) {
+            return result('cancelled', `Cancelled. Slot ${slot + 1} was not changed: it is still "${now}".`, now, nameBefore);
+          }
+          return result('cancelled', `Cancelled. Slot ${slot + 1} now reads "${now}".`, now, nameBefore);
+        }
+
+        if (!confirmation) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, IR_RESULT_WAIT_MS);
+            onConfirmation = () => { clearTimeout(timer); resolve(); };
+          });
+        }
+        const confirmed = confirmation as { status: number } | null;
+
+        if (confirmed && confirmed.status !== 1) {
+          const now = await readNow();
+          const state = now === null
+            ? "The pedal didn't answer when asked what the slot holds."
+            : `It reads "${now}".`;
+          return result('failed',
+            `The pedal refused the IR (code ${confirmed.status}). Slot ${slot + 1} may be unchanged. ${state}`,
+            now, nameBefore);
+        }
+
+        if (!confirmed) {
+          await wait(IR_DEAF_WAIT_MS); // part of the data may have been lost: the pedal then ignores queries
+          const now = await readNow();
+          if (now !== null && now === sentName && nameBefore !== sentName) {
+            return result('done-unchecked',
+              `The pedal did not send its confirmation, but slot ${slot + 1} now reads "${now}", so the IR was stored.`,
+              now, nameBefore);
+          }
+          const state = now === null
+            ? 'The pedal did not answer when asked what the slot holds.'
+            : `Slot ${slot + 1} still reads "${now}".`;
+          return result('failed',
+            `The pedal did not confirm the IR, so some of it may have been lost on the way. ${state} Try again.`,
+            now, nameBefore);
+        }
+
+        const now = await readNow();
+        if (now === null) {
+          setIrNames(new Map([[slot, sentName]]));
+          return result('done-unchecked',
+            `The pedal confirmed the IR for slot ${slot + 1}, but its name could not be checked afterwards.`,
+            null, nameBefore);
+        }
+        if (now === sentName) {
+          return result('done', `Loaded into slot ${slot + 1} as "${now}".`, now, nameBefore);
+        }
+        return result('done-unchecked',
+          `The pedal confirmed the IR for slot ${slot + 1}, but calls it "${now}" instead of "${sentName}".`,
+          now, nameBefore);
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      return result('failed',
+        `Loading the IR failed (${reason}). ${where.charAt(0).toUpperCase()}${where.slice(1)} may be unchanged.`,
+        null, nameBefore);
+    } finally {
+      (restore as (() => void) | null)?.();
+      irBusyRef.current = false;
+    }
+    // suppressFxFor is a plain function over a stable ref, like muteEchoes' use.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [onMidiMessage, pauseNameLoading, readIrName, setIrNames, trackPatchWrite]);
+
   // All send* helpers + device-callback setters come from useMidiSend (see
   // the top of the hook where `send` is instantiated). The return value at
   // the bottom spreads them onto the public API.
@@ -1476,6 +1753,8 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     sendFsMode: send.sendFsMode,
     readFootswitchTables,
     writeFootswitchChanges,
+    readUserIrSlots,
+    uploadUserIr,
     sendFsTarget: send.sendFsTarget,
     sendFsCombo: send.sendFsCombo,
     sendAutoCabMatch: send.sendAutoCabMatch,

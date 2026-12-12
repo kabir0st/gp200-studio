@@ -208,6 +208,23 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     ],
   },
   {
+    id: 'irloader',
+    slug: 'load-ir-from-wav',
+    navLabel: 'Load IR from WAV',
+    title: 'Load IR from WAV',
+    metaTitle: 'Load a Cabinet IR from a WAV File — GP200 Studio',
+    metaDescription:
+      'Put your own cabinet impulse response from a WAV file into one of the 20 GP-200 User IR slots: what the pedal keeps, the options, and the checks.',
+    blurb: 'Turn a WAV file into a User IR and write it into one of the pedal’s 20 slots.',
+    lastmod: '2026-12-12',
+    faq: [
+      {
+        q: 'Can I load my own IR (cabinet impulse response) into the GP-200?',
+        a: 'Yes. In the patch manager, open the User IRs list and press Load IR from WAV. Pick a WAV file, choose one of the 20 User IR slots and the app writes it to the pedal. The pedal keeps 1024 samples at 44.1 kHz, about 23 milliseconds, so longer files are cut and other sample rates are converted.',
+      },
+    ],
+  },
+  {
     id: 'connect',
     slug: 'connect-gp-200',
     navLabel: 'Connecting your GP-200',
