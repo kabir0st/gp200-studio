@@ -113,7 +113,7 @@ export interface DeviceSettings {
   /** action ids for FS1..FS8 tap / hold */
   taps: number[];
   holds: number[];
-  /** action ids for combos FS1+5, FS2+6, FS3+7, FS4+8 */
+  /** action ids for dual-FS combos FS1+5, FS5+6, FS6+7, FS7+8 (Valeton manual V1.8.0, Footswitch Setting, Dual FS, and the pedal's own screen) */
   combos: number[];
   autoCabMatch: boolean;
 }

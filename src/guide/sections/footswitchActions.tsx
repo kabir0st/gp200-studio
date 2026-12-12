@@ -35,8 +35,8 @@ export function FootswitchActionsBody() {
       <p>
         Each of the eight footswitches has two actions: what it does when you
         tap it, and what it does when you hold it. Four more rows are
-        combinations of two switches pressed together: FS1 + FS5, FS2 + FS6,
-        FS3 + FS7 and FS4 + FS8. Each action is picked from a list: None, CTRL 1
+        combinations of two switches pressed together: FS1 + FS5, FS5 + FS6,
+        FS6 + FS7 and FS7 + FS8 (the pedal's Dual FS pairs). Each action is picked from a list: None, CTRL 1
         to 8, Looper, Drum, Tuner, Tap, Bank and Patch stepping, Patch A to D,
         Bank, Drum Patch stepping, Exp1 A/B and Midi. Some actions are not
         offered for every row, the same as on the pedal.
@@ -48,8 +48,12 @@ export function FootswitchActionsBody() {
         says what it was before. The <strong>Apply</strong> button shows how many
         changes are waiting, for example &quot;Apply 3 changes&quot;, and sends
         only those. <strong>Discard</strong> throws your changes away and goes
-        back to what the pedal holds. If you close the drawer before pressing
-        Apply, the changes are lost.
+        back to what the pedal holds. If you close the drawer (Esc, the close
+        button, a click outside it) or switch to another tab in Patch Settings
+        before pressing Apply, the app asks &quot;Discard your footswitch
+        changes?&quot;. <strong>Keep editing</strong> is selected first, so a
+        stray Enter does not lose anything. Moving between the Patch, Stomp and
+        User tables never asks, because your changes stay.
       </p>
       <p>
         After writing, the app reads the tables back from the pedal and compares
