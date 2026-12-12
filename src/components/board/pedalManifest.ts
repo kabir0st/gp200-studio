@@ -9,6 +9,7 @@
  */
 import { useEffect, useState } from 'react';
 import { getModuleName, getStaticEffectName } from '@/core/effectNames';
+import { EFFECT_DESCRIPTIONS } from '@/core/effectDescriptions';
 
 export interface PedalArtColors {
   body: string;
@@ -107,6 +108,11 @@ export function buildManifestIndex(entries: PedalArtEntry[]): ManifestIndex {
 export function lookupPedalArt(index: ManifestIndex | null, effectId: number): PedalArtEntry | undefined {
   if (!index) return undefined;
   return index.get(`${getModuleName(effectId)}::${getStaticEffectName(effectId)}`);
+}
+
+/** What an effect is based on: the artwork's `basedOn`, else the written description. */
+export function basedOnOf(index: ManifestIndex | null, effectId: number): string {
+  return lookupPedalArt(index, effectId)?.basedOn ?? EFFECT_DESCRIPTIONS[getStaticEffectName(effectId)] ?? '';
 }
 
 export function pedalArtUrl(entry: PedalArtEntry): string {

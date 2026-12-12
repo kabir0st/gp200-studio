@@ -134,7 +134,16 @@ export function SetListsBody() {
       <List>
         <li>
           The <strong>search box</strong>. While you type in it, the bank list on
-          the left is ignored, as before.
+          the left is ignored, as before. It finds patches by name or slot, and
+          also by the gear they use: type an amp or effect name such as
+          &quot;JCM800&quot; or a real product it is based on such as
+          &quot;Marshall&quot;, with no need to know the block. Patches whose
+          name matches come first. Patches found only through their gear come
+          after them, under a heading, and each shows the block and model that
+          matched, like <strong>AMP · JCM800</strong>. Only blocks that are
+          switched on count, unless you tick the toggle below. Text shorter than
+          3 letters never searches gear, so a short word does not fill the
+          list.
         </li>
         <li>
           <strong>FAVOURITES</strong>: only starred patches.
@@ -156,10 +165,20 @@ export function SetListsBody() {
         A count shows how many patches match, like <strong>12 of 256</strong>.{' '}
         <strong>CLEAR</strong> resets all the filters.
       </p>
+      <H2>Patches that use this pedal</H2>
+      <p>
+        On the board, each pedal has a small magnifier button next to its
+        round <strong>i</strong> button (on a phone, open the pedal and press{' '}
+        <strong>FIND PATCHES WITH THIS</strong>). It opens the Patches sheet
+        with a GEAR filter for that block and model, for example{' '}
+        <strong>AMP: JCM800</strong>. Remove it with its chip or with{' '}
+        <strong>CLEAR</strong>, like any other filter. You can reach it with
+        the Tab key as well.
+      </p>
       <p>
         The app knows the gear of a patch once it has read the patches from the
         pedal when you connect (it also remembers this in the browser). Patches
-        not read yet are counted and mentioned next to the filter.
+        not read yet are counted and mentioned next to the filter, also when you search by gear name: those patches cannot be found until they are read.
       </p>
 
       <H2>Without a pedal</H2>

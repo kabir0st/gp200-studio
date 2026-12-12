@@ -19,6 +19,7 @@ export function sheetProps(overrides: Partial<HostProps> = {}): HostProps {
     onCancelBulk: noop,
     onImportToSlot: resolved,
     onWriteSlots: resolved,
+    onReadSlot: () => Promise.reject(new Error('unused')),
     onCopySlot: resolved,
     onPasteToSlot: resolved,
     onSwapSlots: resolved,

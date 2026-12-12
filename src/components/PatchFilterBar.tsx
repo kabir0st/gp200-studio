@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { SLOT_MODULES } from '@/core/effectNames';
 import { blockModelOptions } from '@/core/patchGear';
-import { activeFilterCount, describeClause } from '@/core/patchFilter';
+import { activeFilterCount, describeClause, MIN_GEAR_QUERY } from '@/core/patchFilter';
 import type { FilterSpec } from '@/core/patchFilter';
 import { useToneNamesVersion } from '@/hooks/useToneNamesVersion';
 
@@ -14,7 +14,7 @@ export interface PatchFilterBarProps {
   lists: { id: string; name: string }[];
   shown: number;
   total: number;
-  /** slots whose gear has not been read yet (only matters with gear clauses) */
+  /** slots whose gear has not been read yet (matters with gear clauses or a gear search) */
   unread: number;
   onClear: () => void;
 }
@@ -31,6 +31,7 @@ export function PatchFilterBar({
   const [model, setModel] = useState('');
   const options = blockModelOptions(block);
   const active = activeFilterCount({ ...spec, query });
+  const showUnread = unread > 0 && (spec.gear.length > 0 || query.length >= MIN_GEAR_QUERY);
   const fieldStyle = { background: 'var(--bg-input)', color: 'var(--text-primary)' };
 
   function addClause() {
@@ -123,7 +124,7 @@ export function PatchFilterBar({
         </div>
       )}
 
-      {spec.gear.length > 0 && (
+      {(spec.gear.length > 0 || showUnread) && (
         <div className="pp-filter-row">
           {spec.gear.map((clause, i) => (
             <button
@@ -136,7 +137,7 @@ export function PatchFilterBar({
               {describeClause(clause)} <span aria-hidden="true">✕</span>
             </button>
           ))}
-          {unread > 0 && (
+          {showUnread && (
             <span className="pp-note">{unread} patches not read yet</span>
           )}
         </div>

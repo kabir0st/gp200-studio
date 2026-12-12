@@ -5,6 +5,7 @@ import { useToneNameSync } from '@/hooks/useToneNameSync';
 import { useMidiDevice } from '@/hooks/useMidiDevice';
 import { useLooper } from '@/hooks/useLooper';
 import { useDrumMachine } from '@/hooks/useDrumMachine';
+import type { WriteReport } from '@/hooks/useLoudnessMatch';
 import { useAudioEngine } from '@/components/AudioEngineProvider';
 import {
   defaultLooperBindings,
@@ -212,6 +213,8 @@ function App() {
   const pushAbortRef = useRef<AbortController | null>(null);
 
   const [showPatchManager, setShowPatchManager] = useState(false);
+  /** "Find patches that use this model" from a pedal; the sheet applies it as a gear filter */
+  const [patchSearch, setPatchSearch] = useState<{ block: number; model: string; nonce: number } | null>(null);
   const slotBatch = useSlotBatch(midiDevice);
   // How the last restore, import or erase went, when it went well.
   const [batchNotice, setBatchNotice] = useState<string | null>(null);
@@ -607,7 +610,7 @@ function App() {
   }
 
   // Restore, import of several files, and erase.
-  async function handleWriteSlots(writes: SlotWrite[], backup: boolean) {
+  async function handleWriteSlots(writes: SlotWrite[], backup: boolean): Promise<WriteReport> {
     const activeSlot = activeSlotRef.current;
     setLoadError(null);
     setBatchNotice(null);
@@ -620,7 +623,7 @@ function App() {
       setLoadError(`Nothing was written: ${errorText(err)}`);
       track('preset_import', { target: 'bulk', ok: false });
       resumeNameLoading();
-      return;
+      return { complete: false, message: `Nothing was written: ${errorText(err)}.` };
     }
     const { complete, message } = describeOutcome(outcome);
     track('preset_import', { target: 'bulk', ok: complete });
@@ -639,6 +642,7 @@ function App() {
       else setLoadError(message);
       resumeNameLoading();
     }
+    return { complete, message };
   }
 
   // Rearranging patches, from the manager's preview. True when the pedal was
@@ -995,6 +999,10 @@ function App() {
     currentSlot: midiDevice.currentSlot,
     connected: midiDevice.status === 'connected',
     onLoadRequest: () => handleOpenBrowser('pull'),
+    onFindPatches: (block, model) => {
+      setPatchSearch({ block, model, nonce: Date.now() });
+      setShowPatchManager(true);
+    },
     onSaveToActiveSlot: midiDevice.status === 'connected' ? handleSaveToActiveSlot : undefined,
     onPatchNameChange: setPatchName,
     onAuthorChange: setAuthor,
@@ -1183,7 +1191,8 @@ function App() {
 
       <PatchManagerSheet
         open={showPatchManager}
-        onClose={() => setShowPatchManager(false)}
+        findRequest={patchSearch}
+        onClose={() => { setShowPatchManager(false); setPatchSearch(null); }}
         connected={midiDevice.status === 'connected'}
         presetNames={midiDevice.presetNames}
         slotGear={midiDevice.slotGear}
@@ -1199,6 +1208,7 @@ function App() {
         onCancelBulk={slotBatch.cancel}
         onImportToSlot={handleImportToSlot}
         onWriteSlots={handleWriteSlots}
+        onReadSlot={midiDevice.readPatch}
         onMoveSlots={handleMoveSlots}
         onCopySlot={handleCopySlot}
         onPasteToSlot={handlePasteToSlot}
