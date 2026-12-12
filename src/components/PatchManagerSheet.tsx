@@ -12,6 +12,12 @@ import { UserIrDialog } from './UserIrDialog';
 import { NamImportDialog } from './NamImportDialog';
 import type { ToneSlot } from '@/core/toneSlots';
 import type { SnapToneUploadOptions, SnapToneUploadResult } from '@/core/snaptoneDevice';
+import { LoudnessDialog } from './LoudnessDialog';
+import { useAudioEngine } from './AudioEngineProvider';
+import type { AudioMeterApi } from '@/hooks/useAudioMeter';
+import { createBrowserCapture } from '@/audio/loudness-capture';
+import type { LoudnessCapture, WriteReport } from '@/hooks/useLoudnessMatch';
+import type { GP200Preset } from '@/core/types';
 import { USER_IR_SLOTS } from '@/core/userIr';
 import type { UserIrSlotInfo, UserIrUploadOptions, UserIrUploadResult } from '@/core/userIrDevice';
 import { SlotWritePanel } from './SlotWritePanel';
@@ -51,6 +57,8 @@ import {
 
 export interface PatchManagerSheetProps {
   open: boolean;
+  /** Show only patches using this model when the sheet opens (see PatchPicker incomingGear). */
+  findRequest?: { block: number; model: string; nonce: number } | null;
   onClose: () => void;
   connected: boolean;
   presetNames: (string | null)[];
@@ -70,7 +78,11 @@ export interface PatchManagerSheetProps {
   onCancelBulk: () => void;
   onImportToSlot: (slot: number, bytes: Uint8Array) => Promise<void>;
   /** Write many slots, downloading what they hold now first if `backup`. */
-  onWriteSlots: (writes: SlotWrite[], backup: boolean) => Promise<void>;
+  onWriteSlots: (writes: SlotWrite[], backup: boolean) => Promise<WriteReport | void>;
+  /** Read one stored slot without selecting it for editing (loudness matching). */
+  onReadSlot: (slot: number) => Promise<GP200Preset>;
+  /** Replaces the real GP-200 audio capture (tests). */
+  loudnessCapture?: LoudnessCapture;
   /** Read a slot into the in-app clipboard. */
   onCopySlot: (slot: number) => Promise<void>;
   /** Write the clipboard into a slot. */
@@ -125,6 +137,15 @@ function bankSlotsOf(slot: number): number[] {
 const HOLD_TITLE = 'Apply or reset the new order first';
 const MOVE_NOTE = 'Writing takes about two seconds per patch. Cancel stops after the current group of swaps, never in the middle of one.';
 
+/** The app's audio engine, or null where the sheet runs without one (tests). */
+function useEngineIfAny(): AudioMeterApi | null {
+  try {
+    return useAudioEngine();
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Right-anchored side sheet listing all 256 device slots (64 banks × A–D)
  * with search, activate, open-in-editor, rename, per-slot .prst export /
@@ -136,6 +157,7 @@ const MOVE_NOTE = 'Writing takes about two seconds per patch. Cancel stops after
  */
 export function PatchManagerSheet({
   open,
+  findRequest = null,
   onClose,
   connected,
   presetNames,
@@ -152,6 +174,8 @@ export function PatchManagerSheet({
   onCancelBulk,
   onImportToSlot,
   onWriteSlots,
+  onReadSlot,
+  loudnessCapture,
   onCopySlot,
   onPasteToSlot,
   onSwapSlots,
@@ -181,6 +205,12 @@ export function PatchManagerSheet({
   const [irListOpen, setIrListOpen] = useState(false);
   const [irDialogOpen, setIrDialogOpen] = useState(false);
   const [namDialogOpen, setNamDialogOpen] = useState(false);
+  const [loudnessOpen, setLoudnessOpen] = useState(false);
+  const [loudnessSlots, setLoudnessSlots] = useState<number[]>([]);
+  const audioEngine = useEngineIfAny();
+  const engineRef = useRef(audioEngine);
+  engineRef.current = audioEngine;
+  const defaultCapture = useMemo(() => createBrowserCapture(() => engineRef.current), []);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -235,12 +265,27 @@ export function PatchManagerSheet({
     if (!open) setStage(false);
   }, [open]);
 
+  // While the loudness dialog works the pedal, nothing else may start.
+  useEffect(() => {
+    if (!open) setLoudnessOpen(false);
+  }, [open]);
+  useEffect(() => {
+    setBusy(loudnessOpen);
+  }, [loudnessOpen]);
+
   let selectedLabel = '';
   if (selected !== null) selectedLabel = SysExCodec.slotToLabel(selected);
   let currentLabel = '-';
   if (shownCurrent !== null) currentLabel = SysExCodec.slotToLabel(shownCurrent);
 
   const selectedSlots = slotsOf(selection);
+  const matchSlots = selectedSlots.length >= 2
+    ? selectedSlots
+    : (selected ?? currentSlot) === null ? [] : bankSlotsOf((selected ?? currentSlot) as number);
+  let matchTitle = 'Make the selected patches (or this bank) equally loud by setting their volumes';
+  if (pending) matchTitle = HOLD_TITLE;
+  else if (!connected) matchTitle = 'Connect the pedal first';
+  else if (matchSlots.length < 2) matchTitle = 'Select at least 2 patches first';
 
   function handleSelect(slot: number, modifiers?: { shift: boolean; toggle: boolean }) {
     setRenaming(false);
@@ -329,7 +374,7 @@ export function PatchManagerSheet({
   useEffect(() => {
     closeHandler.current = () => {
       // Esc while the IR loader is open belongs to the loader, not the sheet.
-      if (writing || irDialogOpen) return;
+      if (writing || irDialogOpen || loudnessOpen) return;
       if (stage) {
         setStage(false);
       } else if (askDiscard) {
@@ -396,7 +441,7 @@ export function PatchManagerSheet({
     setPendingWrite(null);
     setWriting(true);
     try {
-      await runBusy(() => onWriteSlots(writes, backup));
+      await runBusy(async () => { await onWriteSlots(writes, backup); });
     } finally {
       setWriting(false);
     }
@@ -728,6 +773,7 @@ export function PatchManagerSheet({
           onSelect={handleSelect}
           onActivate={handleActivateFromPicker}
           filters={pickerFilters}
+          incomingGear={findRequest}
           reorder={{
             moved: movedSet,
             onMove: handleDragMove,
@@ -1050,6 +1096,18 @@ export function PatchManagerSheet({
           <Button
             size="sm"
             variant="ghost"
+            disabled={!connected || busy || bulkRunning || pending || matchSlots.length < 2}
+            onClick={() => {
+              setLoudnessSlots(matchSlots);
+              setLoudnessOpen(true);
+            }}
+            title={matchTitle}
+          >
+            MATCH LOUDNESS
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
             disabled={actionsDisabled}
             onClick={() => {
               const labels = selectedSlots.length === 1
@@ -1214,6 +1272,20 @@ export function PatchManagerSheet({
       )}
       </div>
     </Dialog>
+    <LoudnessDialog
+      open={open && loudnessOpen}
+      onClose={() => setLoudnessOpen(false)}
+      connected={connected}
+      slots={loudnessSlots}
+      names={presetNames}
+      currentSlot={currentSlot}
+      activate={onActivate}
+      readPatch={onReadSlot}
+      writeSlots={onWriteSlots}
+      capture={loudnessCapture ?? defaultCapture}
+      bulkProgress={bulkProgress}
+      onCancelBulk={onCancelBulk}
+    />
     <UserIrDialog
       open={open && irDialogOpen}
       onClose={() => setIrDialogOpen(false)}

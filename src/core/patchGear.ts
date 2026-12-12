@@ -104,6 +104,11 @@ export function blockModelOptions(block: number): { effectId: number; name: stri
   return options;
 }
 
+/** Whether `name` is one of the models the block offers (what a gear filter clause may hold). */
+export function isBlockModel(block: number, name: string): boolean {
+  return blockModelOptions(block).some((option) => option.name === name);
+}
+
 /** Every effect id that displays as `name` (they count as one model). */
 export function effectIdsNamed(name: string): number[] {
   return Object.entries(EFFECT_MAP)

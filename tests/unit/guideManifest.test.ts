@@ -32,6 +32,7 @@ const LEGACY_IDS = [
   'setlists',
   'irloader',
   'namimport',
+  'loudness',
   'connect',
   'files',
   'requirements',

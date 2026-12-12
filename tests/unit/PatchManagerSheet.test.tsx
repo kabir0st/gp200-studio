@@ -29,6 +29,7 @@ function renderSheet(overrides: Partial<Parameters<typeof PatchManagerSheet>[0]>
     onCancelBulk: vi.fn(),
     onImportToSlot: vi.fn().mockResolvedValue(undefined),
     onWriteSlots: vi.fn().mockResolvedValue(undefined),
+    onReadSlot: vi.fn().mockRejectedValue(new Error('unused')),
     onCopySlot: vi.fn().mockResolvedValue(undefined),
     onPasteToSlot: vi.fn().mockResolvedValue(undefined),
     onSwapSlots: vi.fn().mockResolvedValue(undefined),
@@ -86,6 +87,52 @@ describe('PatchManagerSheet', () => {
     expect(screen.getByText('Clean')).toBeTruthy();
     expect(screen.getByText('American Idiot')).toBeTruthy();
     expect(screen.getByText('now: 1A')).toBeTruthy();
+  });
+
+  describe('MATCH LOUDNESS', () => {
+    const matchButton = () => screen.getByRole('button', { name: 'MATCH LOUDNESS' }) as HTMLButtonElement;
+
+    it('is there and works on the current bank when nothing is selected', () => {
+      renderSheet();
+      expect(matchButton().disabled).toBe(false);
+      fireEvent.click(matchButton());
+      const dialog = screen.getByRole('dialog', { name: 'Match loudness' });
+      expect(within(dialog).getByText('Patches to match (4)')).toBeTruthy();
+    });
+
+    it('works on the selection when 2 or more are selected', () => {
+      renderSheet();
+      fireEvent.click(screen.getByText('Clean'));
+      fireEvent.click(screen.getByText('Crunch'), { shiftKey: true });
+      fireEvent.click(matchButton());
+      const dialog = screen.getByRole('dialog', { name: 'Match loudness' });
+      expect(within(dialog).getByText('Patches to match (2)')).toBeTruthy();
+    });
+
+    it('is disabled, with the reason, when the pedal is not connected', () => {
+      renderSheet({ connected: false });
+      expect(matchButton().disabled).toBe(true);
+      expect(matchButton().title).toMatch(/Connect the pedal/);
+    });
+
+    it('is disabled with fewer than 2 patches to match', () => {
+      renderSheet({ currentSlot: null });
+      expect(matchButton().disabled).toBe(true);
+      expect(matchButton().title).toMatch(/at least 2/);
+    });
+
+    it('is disabled while a batch runs', () => {
+      renderSheet({ bulkProgress: { phase: 'Reading', done: 1, total: 4, slot: 0 } });
+      expect(matchButton().disabled).toBe(true);
+    });
+
+    it('keeps the rest of the sheet from starting pedal work while it is open', () => {
+      const { props } = renderSheet();
+      fireEvent.click(matchButton());
+      const exportAll = screen.getByRole('button', { name: 'EXPORT ALL', hidden: true }) as HTMLButtonElement;
+      expect(exportAll.disabled).toBe(true);
+      expect(props.onActivate).not.toHaveBeenCalled();
+    });
   });
 
   it('filters slots via search', () => {
