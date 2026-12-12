@@ -199,14 +199,15 @@ export class A2Renderer implements NamRenderer {
   readonly sampleRate: number;
   private readonly model: A2Model;
   /** Per layer [C][look + BLOCK]: look frames of past input, then the current block */
-  private readonly hist: Float32Array[];
-  private readonly layerIn: Float32Array;
-  private readonly act: Float32Array;
-  private readonly tmp: Float32Array;
+  private readonly hist: Float64Array[];
+  private readonly layerIn: Float64Array;
+  private readonly act: Float64Array;
+  /** Per layer: layer1x1 weights, [out][in] */
+  private readonly l1w: Float64Array[];
   /** Per layer: where each conv tap (kernel tap, input channel) starts in the layer's history buffer */
   private readonly tapOffsets: Int32Array[];
   /** Per layer: conv weights as [out][kernel tap][in], the order the taps are summed in */
-  private readonly tapWeights: Float32Array[];
+  private readonly tapWeights: Float64Array[];
   /** [C][HEAD_TAPS - 1 + BLOCK] */
   private readonly headSum: Float32Array;
 
@@ -214,7 +215,7 @@ export class A2Renderer implements NamRenderer {
     this.model = model;
     this.sampleRate = sampleRate;
     const C = model.channels;
-    this.hist = model.layers.map((l) => new Float32Array(C * ((l.kernel - 1) * l.dilation + BLOCK)));
+    this.hist = model.layers.map((l) => new Float64Array(C * ((l.kernel - 1) * l.dilation + BLOCK)));
     this.tapOffsets = model.layers.map((l) => {
       const look = (l.kernel - 1) * l.dilation;
       const offs = new Int32Array(l.kernel * C);
@@ -222,13 +223,13 @@ export class A2Renderer implements NamRenderer {
       return offs;
     });
     this.tapWeights = model.layers.map((l) => {
-      const w = new Float32Array(l.kernel * C * C);
+      const w = new Float64Array(l.kernel * C * C);
       for (let o = 0; o < C; o++) for (let k = 0; k < l.kernel; k++) for (let i = 0; i < C; i++) w[(o * l.kernel + k) * C + i] = l.conv[(k * C + o) * C + i];
       return w;
     });
-    this.layerIn = new Float32Array(C * BLOCK);
-    this.act = new Float32Array(C * BLOCK);
-    this.tmp = new Float32Array(BLOCK);
+    this.l1w = model.layers.map((l) => Float64Array.from(l.l1));
+    this.layerIn = new Float64Array(C * BLOCK);
+    this.act = new Float64Array(C * BLOCK);
     this.headSum = new Float32Array(C * (A2_HEAD_TAPS - 1 + BLOCK));
     this.reset();
   }
@@ -296,19 +297,49 @@ export class A2Renderer implements NamRenderer {
   }
 
   /** layer1x1 residual for output channel o: layerIn[o] += W[o] . act (+ bias), in the reference order. */
-  private residual(L: A2Layer, o: number, n: number): void {
+  private residual(li: number, o: number, n: number): void {
     const C = this.model.channels;
-    const s = this.tmp;
-    s.fill(C === 3 ? L.l1Bias[o] : 0, 0, n);
-    for (let i = 0; i < C; i++) {
-      const w = L.l1[o * C + i];
-      const a = i * BLOCK;
-      for (let t = 0; t < n; t++) s[t] = s[t] + f(w * this.act[a + t]);
-    }
+    const l1 = this.l1w[li];
+    const act = this.act;
+    const layerIn = this.layerIn;
     const lin = o * BLOCK;
-    const bias = L.l1Bias[o];
-    if (C === 3) for (let t = 0; t < n; t++) this.layerIn[lin + t] = this.layerIn[lin + t] + s[t];
-    else for (let t = 0; t < n; t++) this.layerIn[lin + t] = f(this.layerIn[lin + t] + s[t]) + bias;
+    const bias = this.model.layers[li].l1Bias[o];
+    const nano = C === 3;
+    const seed = nano ? bias : 0;
+    const wo = o * C;
+    let t = 0;
+    for (; t + 4 <= n; t += 4) {
+      let s0 = seed;
+      let s1 = seed;
+      let s2 = seed;
+      let s3 = seed;
+      for (let i = 0; i < C; i++) {
+        const w = l1[wo + i];
+        const a = i * BLOCK + t;
+        s0 = f(s0 + f(w * act[a]));
+        s1 = f(s1 + f(w * act[a + 1]));
+        s2 = f(s2 + f(w * act[a + 2]));
+        s3 = f(s3 + f(w * act[a + 3]));
+      }
+      const p = lin + t;
+      if (nano) {
+        layerIn[p] = f(layerIn[p] + s0);
+        layerIn[p + 1] = f(layerIn[p + 1] + s1);
+        layerIn[p + 2] = f(layerIn[p + 2] + s2);
+        layerIn[p + 3] = f(layerIn[p + 3] + s3);
+      } else {
+        layerIn[p] = f(f(layerIn[p] + s0) + bias);
+        layerIn[p + 1] = f(f(layerIn[p + 1] + s1) + bias);
+        layerIn[p + 2] = f(f(layerIn[p + 2] + s2) + bias);
+        layerIn[p + 3] = f(f(layerIn[p + 3] + s3) + bias);
+      }
+    }
+    for (; t < n; t++) {
+      let s = seed;
+      for (let i = 0; i < C; i++) s = f(s + f(l1[wo + i] * act[i * BLOCK + t]));
+      const p = lin + t;
+      layerIn[p] = nano ? f(layerIn[p] + s) : f(f(layerIn[p] + s) + bias);
+    }
   }
 
   process(x: Float32Array, y: Float32Array): void {
@@ -334,9 +365,9 @@ export class A2Renderer implements NamRenderer {
         const sum = o * H + A2_HEAD_TAPS - 1;
         const a = o * BLOCK;
         if (li === 0) for (let t = 0; t < n; t++) this.headSum[sum + t] = this.act[a + t];
-        else for (let t = 0; t < n; t++) this.headSum[sum + t] = this.headSum[sum + t] + this.act[a + t];
+        else for (let t = 0; t < n; t++) this.headSum[sum + t] = f(this.headSum[sum + t] + this.act[a + t]);
       }
-      if (li + 1 < m.layers.length) for (let o = 0; o < C; o++) this.residual(L, o, n);
+      if (li + 1 < m.layers.length) for (let o = 0; o < C; o++) this.residual(li, o, n);
       for (let c = 0; c < C; c++) hist.copyWithin(c * stride, c * stride + n, c * stride + n + look);
     }
     const headSum = this.headSum;

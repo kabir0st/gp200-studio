@@ -248,19 +248,19 @@ export const VALIDATION_LEVELS_DB: readonly number[] = [-40, -30, -20, -10, -3];
 /**
  * Material for judging a fit, different from `fitExcitation` (other seed, other
  * notes and chords, a steady tone for distortion), with every piece at `peakDb`.
- * About 6.5 s. The 'tone' piece is a steady 196 Hz sine (G3).
+ * About 4.6 s. The 'tone' piece is a steady 196 Hz sine (G3).
  */
 export function validationSignal(fs: number, peakDb: number, seed = 777): Excitation {
   const rand = mulberry32(seed);
   const b = new Builder(fs, 0.1);
   b.addSilence(0.3);
-  b.add('chord', chordPiece(fs, 1.0, 43, [0, 7, 12, 16, 19, 23], rand), peakDb); // G major-ish with a 7th
-  b.add('chord', chordPiece(fs, 1.0, 50, [0, 7, 12, 15, 19], rand), peakDb); // D minor-ish
-  b.add('palmMute', linePiece(fs, 0.7, 7, 40, 47, 28, rand), peakDb);
-  b.add('pluck', linePiece(fs, 1.0, 4, 52, 72, 2.2, rand), peakDb); // upper-register melody
-  b.add('noise', pinkNoise(fs, 0.5, rand, 60, 0.4 * fs), peakDb);
-  b.add('sweep', logSweep(fs, 0.8, 50, 0.4 * fs), peakDb);
-  b.add('tone', tonePiece(fs, 0.8, VALIDATION_TONE_HZ), peakDb);
+  b.add('chord', chordPiece(fs, 0.8, 43, [0, 7, 12, 16, 19, 23], rand), peakDb); // G major-ish with a 7th
+  b.add('chord', chordPiece(fs, 0.8, 50, [0, 7, 12, 15, 19], rand), peakDb); // D minor-ish
+  b.add('palmMute', linePiece(fs, 0.5, 5, 40, 47, 28, rand), peakDb);
+  b.add('pluck', linePiece(fs, 0.8, 4, 52, 72, 2.2, rand), peakDb); // upper-register melody
+  b.add('noise', pinkNoise(fs, 0.35, rand, 60, 0.4 * fs), peakDb);
+  b.add('sweep', logSweep(fs, 0.5, 50, 0.4 * fs), peakDb);
+  b.add('tone', tonePiece(fs, 0.6, VALIDATION_TONE_HZ), peakDb);
   return { sampleRate: fs, samples: b.build().samples, segments: b.segments };
 }
 

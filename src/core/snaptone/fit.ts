@@ -103,7 +103,7 @@ export interface FitOptions extends FitExcitationOptions {
   biquadA?: 'identity' | 'highpass';
   /**
    * Budget of objective evaluations for the joint search of the PRE-curve filters together with the drive (default
-   * PRE_EQ_EVALS = 240; 0 = the old search: drive and alpha only, biquadA fixed at the detected high-pass). The pre-curve
+   * PRE_EQ_EVALS = 170; 0 = the old search: drive and alpha only, biquadA fixed at the detected high-pass). The pre-curve
    * EQ decides what the clipper sees, and the NAM's small-signal response is a poor guide to it for high-gain models: the
    * search moves biquadA's high-pass corner (20..1500 Hz) and adds a smooth correction of +-24 dB at six knots
    * (PRE_EQ_KNOTS_HZ) to arr1's target, against the same training cost the drive is searched with (arr2 is re-solved for
@@ -430,7 +430,7 @@ const PRE_EQ_LIMIT_DB = 24;
 /** Range of biquadA's searched high-pass corner (Hz). */
 const PRE_HP_RANGE_HZ = [20, 1500] as const;
 /** Default budget of the joint pre-curve search (evaluations of the training cost, about 25 ms each in node). */
-export const PRE_EQ_EVALS = 240;
+export const PRE_EQ_EVALS = 170;
 
 /** Fit a SnapTone to a NAM model (see the file header). */
 export function fitSnapTone(model: NamModel, hypothesis: SnapToneHypothesis = DEFAULT_HYPOTHESIS, opts: FitOptions = {}, onProgress?: FitProgress): FitResult {
