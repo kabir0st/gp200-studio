@@ -211,6 +211,8 @@ function App() {
   const pushAbortRef = useRef<AbortController | null>(null);
 
   const [showPatchManager, setShowPatchManager] = useState(false);
+  /** "Find patches that use this model" from a pedal; the sheet applies it as a gear filter */
+  const [patchSearch, setPatchSearch] = useState<{ block: number; model: string; nonce: number } | null>(null);
   const slotBatch = useSlotBatch(midiDevice);
   // How the last restore, import or erase went, when it went well.
   const [batchNotice, setBatchNotice] = useState<string | null>(null);
@@ -995,6 +997,10 @@ function App() {
     currentSlot: midiDevice.currentSlot,
     connected: midiDevice.status === 'connected',
     onLoadRequest: () => handleOpenBrowser('pull'),
+    onFindPatches: (block, model) => {
+      setPatchSearch({ block, model, nonce: Date.now() });
+      setShowPatchManager(true);
+    },
     onSaveToActiveSlot: midiDevice.status === 'connected' ? handleSaveToActiveSlot : undefined,
     onPatchNameChange: setPatchName,
     onAuthorChange: setAuthor,
@@ -1183,7 +1189,8 @@ function App() {
 
       <PatchManagerSheet
         open={showPatchManager}
-        onClose={() => setShowPatchManager(false)}
+        findRequest={patchSearch}
+        onClose={() => { setShowPatchManager(false); setPatchSearch(null); }}
         connected={midiDevice.status === 'connected'}
         presetNames={midiDevice.presetNames}
         slotGear={midiDevice.slotGear}

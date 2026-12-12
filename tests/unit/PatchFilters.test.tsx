@@ -162,3 +162,66 @@ describe('PatchPicker stars', () => {
     expect(screen.queryByRole('group', { name: 'Patch filters' })).toBeNull();
   });
 });
+
+describe('PatchPicker gear search', () => {
+  const search = (value: string) => fireEvent.change(screen.getByLabelText('Search patches'), { target: { value } });
+
+  it('lists gear-only matches in their own group after the name matches, with a tag', () => {
+    const { shownSlots, container } = setup();
+    search(ampB);
+    expect(shownSlots()).toEqual([1]);
+    expect(screen.getByRole('heading', { name: `USES “${ampB}”` })).toBeTruthy();
+    expect(container.querySelector('.pp-gear-tag')?.textContent).toContain(`AMP · ${ampB}`);
+  });
+
+  it('keeps a patch that matches by name in the name group, before the gear group', () => {
+    const own = [...names];
+    own[7] = `${ampB} Lead`;
+    const filters = filtersWith();
+    const utils = render(
+      <PatchPicker presetNames={own} namesLoadProgress={256} currentSlot={0} selected={null} onSelect={vi.fn()} filters={filters} />,
+    );
+    search(ampB);
+    const slots = [...utils.container.querySelectorAll<HTMLElement>('.pp-row')].map((r) => Number(r.dataset.slot));
+    expect(slots).toEqual([7, 1]);
+    expect(utils.container.querySelectorAll('.pp-gear-tag')).toHaveLength(1);
+  });
+
+  it('does not search gear with fewer than 3 characters, and still matches slot labels', () => {
+    const { shownSlots } = setup();
+    search('am');
+    expect(shownSlots()).toEqual([]);
+    search('63b');
+    expect(shownSlots()).toEqual([249]);
+  });
+
+  it('says unread patches are not searched', () => {
+    setup();
+    search(ampA);
+    expect(screen.getByText('252 patches not read yet')).toBeTruthy();
+    search('ab');
+    expect(screen.queryByText(/not read yet/)).toBeNull();
+  });
+
+  it('applies an incoming gear request as a chip that CLEAR FILTERS removes', () => {
+    const request = { block: AMP, model: ampA, nonce: 1 };
+    const { shownSlots, rerender } = setup();
+    rerender(
+      <PatchPicker
+        presetNames={names} namesLoadProgress={256} currentSlot={0} selected={null} onSelect={vi.fn()}
+        filters={filtersWith()} incomingGear={request}
+      />,
+    );
+    expect(screen.getByRole('button', { name: `Remove filter AMP: ${ampA}` })).toBeTruthy();
+    expect(shownSlots()).toEqual([0, 5]);
+    fireEvent.click(screen.getByRole('button', { name: 'CLEAR FILTERS' }));
+    expect(shownSlots()).toHaveLength(256);
+    rerender(
+      <PatchPicker
+        presetNames={names} namesLoadProgress={256} currentSlot={0} selected={null} onSelect={vi.fn()}
+        filters={filtersWith()} incomingGear={{ ...request, nonce: 2 }}
+      />,
+    );
+    expect(shownSlots()).toEqual([0, 5]);
+  });
+});

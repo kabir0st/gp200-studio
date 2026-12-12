@@ -2,6 +2,7 @@ import { useState, type CSSProperties } from 'react';
 import type { EffectSlot } from '@/core/types';
 import { getEffectName, getSlotModule } from '@/core/effectNames';
 import { EFFECT_DESCRIPTIONS } from '@/core/effectDescriptions';
+import { isBlockModel } from '@/core/patchGear';
 import { getEffectParams } from '@/core/effectParams';
 import { isKnobSynced } from '@/core/tempoSync';
 import { getBodySpec } from './boardPalette';
@@ -37,6 +38,8 @@ export interface PedalProps {
   showMoveButtons?: boolean;
   /** chain length, for the move bounds + the grip's announced position */
   chainLength: number;
+  /** show the patches that use this pedal's model (the patch list, filtered) */
+  onFindPatches?: (block: number, model: string) => void;
 }
 
 /** One effect slot rendered as a physical pedal (docs/board-design-system.md). */
@@ -54,6 +57,7 @@ export function Pedal({
   isPinned,
   showMoveButtons,
   chainLength,
+  onFindPatches,
 }: PedalProps) {
   const [dragging, setDragging] = useState(false);
 
@@ -147,6 +151,20 @@ export function Pedal({
       >
         i
       </button>
+      {onFindPatches && isBlockModel(slot.slotIndex, effectName) && (
+        <button
+          type="button"
+          className={`find-chip${showMoveButtons ? ' touch' : ''}`}
+          aria-label={`Find patches that use ${effectName}`}
+          title={`Find patches that use ${effectName}`}
+          onClick={() => onFindPatches(slot.slotIndex, effectName)}
+        >
+          <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" focusable="false">
+            <circle cx="5" cy="5" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            <path d="M7.8 7.8 11 11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </button>
+      )}
       <span
         className="chain-num"
         role="button"
