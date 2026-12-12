@@ -92,7 +92,7 @@ export function ToneSlotsPanel({
     try {
       result = await onRenameToneSlot(kind, slot, clean);
     } catch (err) {
-      result = { status: 'failed', message: `Renaming failed (${errorText(err)}).`, nameNow: null, nameBefore: null, sumChanged: null };
+      result = { status: 'failed', message: `Renaming failed (${errorText(err)}).`, nameNow: null, nameBefore: null };
     }
     if (!alive.current) return;
     const shown = result.nameNow ?? (result.status === 'done-unchecked' ? clean : null);

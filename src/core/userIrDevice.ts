@@ -9,8 +9,6 @@ export interface UserIrSlotInfo {
   flag: number;
   /** True when the pedal says nothing was ever loaded into the slot (flag === 1). */
   empty: boolean;
-  /** The pedal's data check of the slot's audio, when read (does not change when the slot is renamed). */
-  sum?: number;
 }
 
 export type UserIrUploadStatus =
@@ -41,9 +39,9 @@ export interface UserIrUploadOptions {
 }
 
 export type ToneRenameStatus =
-  /** The name reads back as sent and the slot's data check is unchanged (or the name was already that). */
+  /** The name reads back from the pedal as sent (or the name was already that). */
   | 'done'
-  /** Sent, but it could not be confirmed (no answer to the read), or the data check changed. */
+  /** Sent, but it could not be confirmed (no answer to the name read). */
   | 'done-unchecked'
   /** Refused with nothing sent, or the pedal did not take the name. */
   | 'failed';
@@ -56,6 +54,4 @@ export interface ToneRenameResult {
   nameNow: string | null;
   /** The name before the rename, null if it was not read. */
   nameBefore: string | null;
-  /** Whether the slot's data check differs before and after; null when not both read. */
-  sumChanged: boolean | null;
 }

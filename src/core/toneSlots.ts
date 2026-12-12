@@ -45,7 +45,7 @@ export function toneEffectId(kind: ToneKind, slot: number): number {
  * Whether the pedal says a slot was never loaded. Confirmed on a real GP-200
  * (2026-12-12) for both kinds: flag 1 on a never-loaded slot, flag 0 once loaded.
  * A never-loaded User IR reads "User IR"; a never-loaded SnapTone reads an empty
- * name. (The name reply's `sum` read 0 for every slot there, filled or not.)
+ * name.
  */
 export function isToneSlotEmpty(_kind: ToneKind, flag: number): boolean {
   return flag === 1;

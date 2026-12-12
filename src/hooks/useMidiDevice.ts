@@ -317,7 +317,7 @@ export interface UseMidiDeviceReturn {
   /** Same for the 10 SnapTone slots (0-4 AMP bank, 5-9 DST bank); keeps userIrNames[20..29] in step. */
   readSnapToneSlots: () => Promise<ToneSlot[]>;
   /** Rename a filled User IR or SnapTone slot. Only the name is sent; the name is
-   *  read back and the slot's data check compared before and after. Never throws
+   *  read back (the new name must match). Never throws
    *  for a pedal problem: the result says what happened, in words for the player.
    *  Refused (status 'failed', nothing sent) while anything else is writing. */
   renameToneSlot: (kind: ToneKind, slot: number, name: string) => Promise<ToneRenameResult>;
@@ -1551,7 +1551,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   /** One name read, retried once. Callers hold irBusyRef. null = no answer. */
   const readIrName = useCallback(async (
     slot: number, kind: ToneKind = 'ir',
-  ): Promise<{ name: string; flag: number; sum: number } | null> => {
+  ): Promise<{ name: string; flag: number } | null> => {
     for (let attempt = 0; attempt < IR_NAME_ATTEMPTS; attempt++) {
       const input = inputRef.current;
       const output = outputRef.current;
@@ -1566,7 +1566,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
         reply.catch(() => undefined); // a failed send must not leave this unhandled
         output.send(buildToneNameQuery(kind, slot));
         const parsed = parseToneNameReply(kind, await reply);
-        if (parsed) return { name: parsed.name, flag: parsed.flag, sum: parsed.sum };
+        if (parsed) return { name: parsed.name, flag: parsed.flag };
       } catch {
         // no answer; try once more
       }
@@ -1606,7 +1606,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
         for (let slot = 0; slot < toneSlotCount(kind); slot++) {
           const read = await readIrName(slot, kind);
           if (!read) throw new Error(`The pedal did not answer when asked for its ${what} names.`);
-          slots.push({ slot, name: read.name, flag: read.flag, empty: isToneSlotEmpty(kind, read.flag), sum: read.sum });
+          slots.push({ slot, name: read.name, flag: read.flag, empty: isToneSlotEmpty(kind, read.flag) });
           await wait(READ_GAP_MS);
         }
         setIrNames(new Map(slots.map((info) => [info.slot, info.name])), kind);
@@ -1647,8 +1647,8 @@ export function useMidiDevice(): UseMidiDeviceReturn {
       : `SnapTone ${slot < 5 ? 'AMP' : 'DST'} ${(slot % 5) + 1}`;
     const result = (
       status: ToneRenameResult['status'], message: string,
-      nameNow: string | null, nameBefore: string | null, sumChanged: boolean | null = null,
-    ): ToneRenameResult => ({ status, message, nameNow, nameBefore, sumChanged });
+      nameNow: string | null, nameBefore: string | null,
+    ): ToneRenameResult => ({ status, message, nameNow, nameBefore });
     const refuse = (message: string) => result('failed', message, null, null);
     const sentName = sanitizeIrName(name);
     if (!inputRef.current || !outputRef.current) {
@@ -1679,10 +1679,10 @@ export function useMidiDevice(): UseMidiDeviceReturn {
         }
         nameBefore = before.name;
         if (isToneSlotEmpty(kind, before.flag)) {
-          return result('failed', `${where} is empty, so it cannot be renamed. Nothing was sent.`, before.name, before.name, false);
+          return result('failed', `${where} is empty, so it cannot be renamed. Nothing was sent.`, before.name, before.name);
         }
         if (before.name === sentName) {
-          return result('done', `${where} is already called "${sentName}". Nothing was sent.`, before.name, before.name, false);
+          return result('done', `${where} is already called "${sentName}". Nothing was sent.`, before.name, before.name);
         }
 
         suppressFxFor(TONE_RENAME_GAP_MS + 2 * IR_NAME_TIMEOUT_MS);
@@ -1697,24 +1697,17 @@ export function useMidiDevice(): UseMidiDeviceReturn {
             null, nameBefore);
         }
         setIrNames(new Map([[slot, after.name]]), kind);
-        const sumChanged = after.sum !== before.sum;
         if (after.name === sentName) {
-          if (sumChanged) {
-            return result('done-unchecked',
-              `${where} now reads "${after.name}", but the pedal's data check for the slot also changed, so its sound may have changed too. Check it before you rely on it.`,
-              after.name, nameBefore, true);
-          }
-          return result('done', `${where} is now "${after.name}" (checked on the pedal).`, after.name, nameBefore, false);
+          return result('done', `${where} is now "${after.name}" (read back from the pedal).`, after.name, nameBefore);
         }
-        const warn = sumChanged ? " The pedal's data check for the slot also changed." : '';
         if (after.name === nameBefore) {
           return result('failed',
-            `The pedal did not take the new name: ${where} still reads "${after.name}".${warn}`,
-            after.name, nameBefore, sumChanged);
+            `The pedal did not take the new name: ${where} still reads "${after.name}".`,
+            after.name, nameBefore);
         }
         return result('failed',
-          `The pedal stored a different name: ${where} reads "${after.name}" instead of "${sentName}".${warn}`,
-          after.name, nameBefore, sumChanged);
+          `The pedal stored a different name: ${where} reads "${after.name}" instead of "${sentName}".`,
+          after.name, nameBefore);
       });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);

@@ -14,8 +14,8 @@ const snaps = Array.from({ length: 10 }, (_, slot) => ({
 
 function renderPanel(overrides: Partial<ToneSlotsPanelProps> = {}) {
   const done: ToneRenameResult = {
-    status: 'done', message: 'User IR slot 4 is now "Marshall" (checked on the pedal).',
-    nameNow: 'Marshall', nameBefore: 'Fender Twin', sumChanged: false,
+    status: 'done', message: 'User IR slot 4 is now "Marshall" (read back from the pedal).',
+    nameNow: 'Marshall', nameBefore: 'Fender Twin',
   };
   const props: ToneSlotsPanelProps = {
     onReadUserIrSlots: vi.fn().mockResolvedValue(irs),
@@ -60,7 +60,7 @@ describe('ToneSlotsPanel', () => {
     fireEvent.change(input, { target: { value: 'Marshall' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(props.onRenameToneSlot).toHaveBeenCalledWith('ir', 3, 'Marshall'));
-    expect((await screen.findByRole('status')).textContent).toBe('User IR slot 4 is now "Marshall" (checked on the pedal).');
+    expect((await screen.findByRole('status')).textContent).toBe('User IR slot 4 is now "Marshall" (read back from the pedal).');
     expect(within(screen.getByLabelText('User IR slots')).getByText('Marshall')).toBeTruthy();
     expect(screen.queryByLabelText('New name for User IR 04')).toBeNull();
   });
@@ -97,7 +97,7 @@ describe('ToneSlotsPanel', () => {
     renderPanel({
       onRenameToneSlot: vi.fn().mockResolvedValue({
         status: 'failed', message: 'The pedal did not take the new name: User IR slot 4 still reads "Fender Twin".',
-        nameNow: 'Fender Twin', nameBefore: 'Fender Twin', sumChanged: false,
+        nameNow: 'Fender Twin', nameBefore: 'Fender Twin',
       }),
     });
     fireEvent.click(await screen.findByRole('button', { name: /Rename User IR 04/ }));
@@ -111,7 +111,7 @@ describe('ToneSlotsPanel', () => {
     renderPanel({
       onRenameToneSlot: vi.fn().mockResolvedValue({
         status: 'done-unchecked', message: 'sent, so it could not be confirmed.',
-        nameNow: null, nameBefore: 'Fender Twin', sumChanged: null,
+        nameNow: null, nameBefore: 'Fender Twin',
       }),
     });
     fireEvent.click(await screen.findByRole('button', { name: /Rename User IR 04/ }));

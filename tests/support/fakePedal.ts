@@ -46,7 +46,7 @@ import type { GP200Preset } from '@/core/types';
  *  - Renaming a User IR (record 0x100c) or SnapTone (0x1015) is one cmd 0x12 frame
  *    {u16 slot, 2 zero bytes, 16 byte name}. The fake changes only the name (the
  *    flag too, to 0, if the slot was filled; an empty slot keeps its flag) and
- *    keeps the data sum, and never answers the rename itself. THIS RENAME
+ *    and never answers the rename itself. THIS RENAME
  *    BEHAVIOUR IS FROM VLTN-Tone-Studio's protocol notes and is NOT yet confirmed
  *    on a real pedal.
  *  - Selecting the slot the pedal is already on does not reload it, and
@@ -114,8 +114,6 @@ export interface FakePedalOptions {
   ignoreRenames?: boolean;
   /** Never answer a name read once a rename has been received. */
   silentReadsAfterRename?: boolean;
-  /** A (broken) pedal whose rename also alters the slot's data sum. */
-  renameChangesSum?: boolean;
   /** The name the pedal stores for a rename (e.g. upper-cased or truncated). */
   renameStoresAs?: (name: string) => string;
 }
@@ -182,7 +180,6 @@ export class FakePedal {
   ignoreRenames: boolean;
   silentReadsAfterRename: boolean;
   renameStoresAs?: (name: string) => string;
-  renameChangesSum: boolean;
   /** Slots asked for their name, in order, answered or not. */
   readonly irNameQueries: number[] = [];
   /** Completed User IR uploads received, accepted or not. */
@@ -208,7 +205,6 @@ export class FakePedal {
     this.ignoreRenames = options.ignoreRenames ?? false;
     this.silentReadsAfterRename = options.silentReadsAfterRename ?? false;
     this.renameStoresAs = options.renameStoresAs;
-    this.renameChangesSum = options.renameChangesSum ?? false;
     this.slots = Array.from({ length: 256 }, (_, slot) => (
       dumpOf({ ...createDefaultPreset(), patchName: `Patch ${slot}` }, slot)
     ));
@@ -460,10 +456,6 @@ export class FakePedal {
     const entry = table[slot];
     if (this.ignoreRenames || !entry) return;
     entry.name = (this.renameStoresAs ? this.renameStoresAs(name) : name).slice(0, 15);
-    if (this.renameChangesSum) {
-      if (kind === 'ir') this.irSums[slot] += 1;
-      else this.snapToneSlots[slot].sum += 1;
-    }
     if (entry.flag !== 1) entry.flag = 0; // a filled slot stays filled; an empty one keeps its flag
   }
 

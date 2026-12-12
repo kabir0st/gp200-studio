@@ -78,14 +78,14 @@ export function PatchesBody() {
         name and press Enter or <strong>Save</strong> (Esc or{' '}
         <strong>Cancel</strong> keeps the old name). Names are plain letters,
         numbers and basic symbols, up to 15 characters; anything else is left
-        out. Only the name changes: the sound stays exactly as it is, and
-        patches that use the slot keep working. Empty slots cannot be renamed,
+        out. Only the name is sent: nothing else about the slot is
+        touched, and patches that use the slot keep working. Empty slots cannot be renamed,
         and there is no way to delete a slot here.
       </p>
       <p>
         After saving, the app asks the pedal for the name again and tells you
-        what it found. &quot;Checked on the pedal&quot; means the pedal reports
-        the new name. &quot;Could not be confirmed&quot; means the name was sent
+        what it found. &quot;Read back from the pedal&quot; means the pedal
+        reports the new name. &quot;Could not be confirmed&quot; means the name was sent
         but the pedal did not answer when asked, so look at the pedal or press{' '}
         <strong>Refresh</strong> to see whether it took. The new name then shows
         in the CAB, AMP and DST effect lists, on the pedals in your chain and in

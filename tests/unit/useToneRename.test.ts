@@ -75,14 +75,12 @@ describe('renameToneSlot', () => {
   it('renames a User IR, confirms it on the pedal and leaves everything else alone', async () => {
     const { pedal, device } = await connected();
     pedal.irSlots[3] = { name: 'Old Cab', flag: 0 };
-    pedal.irSums[3] = 4242;
     const result = await settle(() => device.current.renameToneSlot('ir', 3, 'Fender Twin'));
     expect(result.status).toBe('done');
-    expect(result.message).toBe('User IR slot 4 is now "Fender Twin" (checked on the pedal).');
-    expect(result).toMatchObject({ nameNow: 'Fender Twin', nameBefore: 'Old Cab', sumChanged: false });
+    expect(result.message).toBe('User IR slot 4 is now "Fender Twin" (read back from the pedal).');
+    expect(result).toMatchObject({ nameNow: 'Fender Twin', nameBefore: 'Old Cab' });
     expect(pedal.toneRenames).toEqual([{ kind: 'ir', slot: 3, name: 'Fender Twin' }]);
     expect(pedal.irUploads).toEqual([]);
-    expect(pedal.irSums[3]).toBe(4242);
     expect(pedal.irSlots[3]).toEqual({ name: 'Fender Twin', flag: 0 });
     expect(device.current.userIrNames[3]).toBe('Fender Twin');
   });
@@ -138,7 +136,6 @@ describe('renameToneSlot', () => {
     expect(result.status).toBe('done-unchecked');
     expect(result.message).toContain('could not be confirmed');
     expect(result.nameNow).toBeNull();
-    expect(result.sumChanged).toBeNull();
     expect(pedal.toneRenames).toHaveLength(1);
     expect(device.current.userIrNames[3]).toBe('New Cab');
   });
@@ -151,16 +148,6 @@ describe('renameToneSlot', () => {
     expect(result.message).toContain('reads "NEW TONE" instead of "New Tone"');
     expect(result.nameNow).toBe('NEW TONE');
     expect(device.current.userIrNames[21]).toBe('NEW TONE');
-  });
-
-  it('warns when the name changed but the slot data check changed too', async () => {
-    const { pedal, device } = await connected({ renameChangesSum: true });
-    pedal.irSlots[3] = { name: 'Old Cab', flag: 0 };
-    const result = await settle(() => device.current.renameToneSlot('ir', 3, 'Moved'));
-    expect(result.nameNow).toBe('Moved');
-    expect(result.sumChanged).toBe(true);
-    expect(result.status).toBe('done-unchecked');
-    expect(result.message).toContain("data check for the slot also changed");
   });
 
   it('is refused while a read runs, while disconnected, and while a patch is written', async () => {
