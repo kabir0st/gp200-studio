@@ -2,7 +2,17 @@ import { useRef, useState } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button';
 import { PatchPicker } from './PatchPicker';
+import { SlotWritePanel } from './SlotWritePanel';
 import { SysExCodec } from '@/core/SysExCodec';
+import {
+  planErase,
+  planImport,
+  planRestore,
+  type PatchFile,
+  type SlotWrite,
+  type WritePlan,
+} from '@/core/patchBackup';
+import type { SlotBatchProgress } from '@/core/slotBatch';
 import {
   EMPTY_SELECTION,
   collapseToAnchor,
@@ -11,11 +21,6 @@ import {
   selectedSlots as slotsOf,
   type SlotSelection,
 } from '@/core/slotSelection';
-
-export interface BulkExportProgress {
-  done: number;
-  total: number;
-}
 
 export interface PatchManagerSheetProps {
   open: boolean;
@@ -30,9 +35,11 @@ export interface PatchManagerSheetProps {
   onOpenInEditor: (slot: number) => Promise<void>;
   onExportSlot: (slot: number) => Promise<void>;
   onExportSlots: (slots: number[]) => Promise<void>;
-  bulkProgress: BulkExportProgress | null;
+  bulkProgress: SlotBatchProgress | null;
   onCancelBulk: () => void;
   onImportToSlot: (slot: number, bytes: Uint8Array) => Promise<void>;
+  /** Write many slots, downloading what they hold now first if `backup`. */
+  onWriteSlots: (writes: SlotWrite[], backup: boolean) => Promise<void>;
   /** Read a slot into the in-app clipboard. */
   onCopySlot: (slot: number) => Promise<void>;
   /** Write the clipboard into a slot. */
@@ -53,6 +60,9 @@ export interface PatchManagerSheetProps {
    *  error banner sits behind this dialog's overlay. */
   errorMessage?: string | null;
   onDismissError?: () => void;
+  /** How the last run of writes went, when it went well. */
+  noticeMessage?: string | null;
+  onDismissNotice?: () => void;
 }
 
 function bankSlotsOf(slot: number): number[] {
@@ -60,11 +70,15 @@ function bankSlotsOf(slot: number): number[] {
   return [base, base + 1, base + 2, base + 3];
 }
 
+/** Stands in for onClose during a run of writes. A fixed function, because
+ *  Dialog moves the focus whenever its onClose changes. */
+function ignoreClose() {}
 
 /**
  * Right-anchored side sheet listing all 256 device slots (64 banks × A–D)
  * with search, activate, open-in-editor, rename, per-slot .prst export /
- * import, and bulk export (bank / all → single .zip). Also hosts the
+ * import, bulk export (bank / all → single .zip), and runs of writes (restore
+ * a .zip, import several files, erase). Also hosts the
  * editor-buffer FILE row (import/export the current patch as .prst), which
  * works without a connected device. The pedalboard stays visible so slot
  * browsing is audible/visible in context.
@@ -84,6 +98,7 @@ export function PatchManagerSheet({
   bulkProgress,
   onCancelBulk,
   onImportToSlot,
+  onWriteSlots,
   onCopySlot,
   onPasteToSlot,
   onSwapSlots,
@@ -95,6 +110,8 @@ export function PatchManagerSheet({
   userIrNames,
   errorMessage = null,
   onDismissError,
+  noticeMessage = null,
+  onDismissNotice,
 }: PatchManagerSheetProps) {
   // Anchor + extras. The anchor is what every single-slot action acts on, so
   // multi-select sits on top of those buttons without changing them.
@@ -108,7 +125,13 @@ export function PatchManagerSheet({
   // row's import, which is saved to whichever slot the pedal is on.
   const [pendingImport, setPendingImport] = useState<number | 'active' | null>(null);
   const pendingImportRef = useRef<Uint8Array | null>(null);
+  // A restore, import of several files, or erase that waits for a yes.
+  const [pendingWrite, setPendingWrite] = useState<{ title: string; plan: WritePlan } | null>(null);
+  // Closing the sheet would put the board's knobs back in reach, and turning one
+  // mid-write would break the patch being sent.
+  const [writing, setWriting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
   const editorFileInputRef = useRef<HTMLInputElement>(null);
 
   const overwriteSlot = pendingImport === 'active' ? currentSlot : pendingImport;
@@ -166,14 +189,67 @@ export function PatchManagerSheet({
     await runBusy(() => onRenameSlot(selected, name));
   }
 
-  function handleImportPick(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleImportFiles(files: File[], startSlot: number) {
+    const read = await Promise.all(files.map(async (file): Promise<PatchFile> => (
+      { name: file.name, data: new Uint8Array(await file.arrayBuffer()) }
+    )));
+    askToWrite({
+      title: `Import ${files.length} files, starting at ${SysExCodec.slotToLabel(startSlot)}?`,
+      plan: planImport(read, startSlot),
+    });
+  }
+
+  async function handleZipPick(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file || selected === null) return;
+    e.target.value = '';
+    if (!file) return;
+    let plan: WritePlan;
+    try {
+      plan = await planRestore(new Uint8Array(await file.arrayBuffer()));
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      plan = { writes: [], rejected: [{ name: file.name, reason }] };
+    }
+    askToWrite({ title: `Restore ${file.name}?`, plan });
+  }
+
+  async function confirmWrite(backup: boolean) {
+    if (!pendingWrite) return;
+    const { writes } = pendingWrite.plan;
+    setPendingWrite(null);
+    setWriting(true);
+    try {
+      await runBusy(() => onWriteSlots(writes, backup));
+    } finally {
+      setWriting(false);
+    }
+  }
+
+  // One question at a time: a newer one replaces the other.
+  function askToWrite(write: NonNullable<typeof pendingWrite>) {
+    setPendingImport(null);
+    setPendingWrite(write);
+  }
+
+  function askToImport(target: NonNullable<typeof pendingImport>) {
+    setPendingWrite(null);
+    setPendingImport(target);
+  }
+
+  function handleImportPick(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = [...e.target.files ?? []];
+    if (files.length === 0 || selected === null) return;
+    if (files.length > 1) {
+      e.target.value = '';
+      void handleImportFiles(files, selected);
+      return;
+    }
+    const file = files[0];
     const targetSlot = selected;
     const reader = new FileReader();
     reader.onload = (ev) => {
       pendingImportRef.current = new Uint8Array(ev.target!.result as ArrayBuffer);
-      setPendingImport(targetSlot);
+      askToImport(targetSlot);
     };
     reader.readAsArrayBuffer(file);
     e.target.value = '';
@@ -208,7 +284,7 @@ export function PatchManagerSheet({
         return;
       }
       pendingImportRef.current = bytes;
-      setPendingImport('active');
+      askToImport('active');
     };
     reader.readAsArrayBuffer(file);
     e.target.value = '';
@@ -224,7 +300,7 @@ export function PatchManagerSheet({
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={writing ? ignoreClose : onClose}
       title="Patch Manager"
       placement="right"
       maxWidth="max-w-2xl"
@@ -268,8 +344,10 @@ export function PatchManagerSheet({
         <button
           type="button"
           onClick={onClose}
-          className="ml-auto"
+          disabled={writing}
+          className="ml-auto disabled:opacity-40"
           aria-label="Close patch manager"
+          title={writing ? 'Cancel the transfer, or let it finish, to close' : undefined}
           style={{ color: 'var(--text-muted)' }}
         >
           ✕
@@ -290,6 +368,9 @@ export function PatchManagerSheet({
         <Button
           size="sm"
           variant="secondary"
+          // It saves to the patch the pedal is on, which mid-run is whichever
+          // one is being written.
+          disabled={busy || bulkRunning}
           onClick={() => editorFileInputRef.current?.click()}
           title="Load a .prst file into the editor (pushes + saves to the pedal when connected)"
         >
@@ -298,6 +379,7 @@ export function PatchManagerSheet({
         <Button
           size="sm"
           variant="secondary"
+          disabled={writing}
           onClick={handleEditorExport}
           title="Name and download the editor's current patch as a .prst file"
         >
@@ -429,6 +511,21 @@ export function PatchManagerSheet({
         </div>
       )}
 
+      {noticeMessage && (
+        <div
+          role="status"
+          className="flex items-start gap-3 px-4 py-2 flex-shrink-0 font-mono-display text-caption"
+          style={{ borderTop: '1px solid var(--border-active)', color: 'var(--text-secondary)' }}
+        >
+          <span className="flex-1">{noticeMessage}</span>
+          {onDismissNotice && (
+            <button type="button" onClick={onDismissNotice} aria-label="Dismiss message">
+              ✕
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Selected-slot actions */}
       <div
         className="px-4 py-3 space-y-2 flex-shrink-0"
@@ -496,7 +593,7 @@ export function PatchManagerSheet({
             size="sm"
             disabled={actionsDisabled}
             onClick={() => fileInputRef.current?.click()}
-            title="Import a .prst file into this slot"
+            title="Import a .prst file into this slot. Pick several to fill the slots after it too"
           >
             IMPORT→{selectedLabel || 'SLOT'}
           </Button>
@@ -645,6 +742,32 @@ export function PatchManagerSheet({
           >
             EXPORT ALL
           </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!connected || busy || bulkRunning}
+            onClick={() => zipInputRef.current?.click()}
+            title="Put the patches in an exported ZIP back into their slots"
+          >
+            RESTORE ZIP
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={actionsDisabled}
+            onClick={() => {
+              const labels = selectedSlots.length === 1
+                ? selectedLabel
+                : `${selectedSlots.length} patches`;
+              askToWrite({
+                title: `Erase ${labels}? Each slot gets a blank INIT patch.`,
+                plan: planErase(selectedSlots),
+              });
+            }}
+            title="Replace every selected patch with a blank one"
+          >
+            ERASE
+          </Button>
           {bulkRunning && (
             <span
               className="font-mono-display text-caption flex items-center gap-2"
@@ -652,7 +775,7 @@ export function PatchManagerSheet({
               role="status"
               aria-live="polite"
             >
-              {bulkProgress.done}/{bulkProgress.total}
+              {bulkProgress.phase} {bulkProgress.done}/{bulkProgress.total}
               <button
                 type="button"
                 onClick={onCancelBulk}
@@ -668,12 +791,33 @@ export function PatchManagerSheet({
           ref={fileInputRef}
           type="file"
           accept=".prst"
+          multiple
           className="hidden"
           aria-hidden="true"
           tabIndex={-1}
           onChange={handleImportPick}
         />
+        <input
+          ref={zipInputRef}
+          type="file"
+          accept=".zip"
+          className="hidden"
+          aria-hidden="true"
+          tabIndex={-1}
+          onChange={(e) => void handleZipPick(e)}
+        />
       </div>
+
+      {pendingWrite && (
+        <SlotWritePanel
+          title={pendingWrite.title}
+          plan={pendingWrite.plan}
+          presetNames={presetNames}
+          canWrite={connected && !busy && !bulkRunning}
+          onConfirm={(backup) => void confirmWrite(backup)}
+          onCancel={() => setPendingWrite(null)}
+        />
+      )}
 
       {/* Overwrite confirmation, inline (a nested Dialog would double-bind
           the document Escape handler and close the whole sheet) */}
@@ -700,7 +844,12 @@ export function PatchManagerSheet({
             >
               Cancel
             </Button>
-            <Button size="sm" variant="danger" onClick={() => void confirmImport()}>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={busy || bulkRunning}
+              onClick={() => void confirmImport()}
+            >
               Overwrite
             </Button>
           </div>

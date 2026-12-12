@@ -1,5 +1,5 @@
 import { Shot } from '../Shot';
-import { A, List } from '../prose';
+import { A, H2, List } from '../prose';
 import { SHOT_H, SHOT_W, type GuideShot } from '../manifest';
 
 const MANAGER: GuideShot = {
@@ -34,7 +34,8 @@ export function PatchesBody() {
         </li>
         <li>
           <strong>Import</strong>: write a <code>.prst</code> into the slot (with
-          an overwrite prompt).
+          an overwrite prompt). Pick several files at once and they fill the
+          slots from there on, in name order.
         </li>
         <li>
           <strong>Rename</strong>: rename the slot (16 characters).
@@ -46,12 +47,35 @@ export function PatchesBody() {
         (cmd-click on a Mac) to pick slots one at a time, then press{' '}
         <strong>EXPORT SELECTED</strong>. <strong>EXPORT BANK</strong> takes the
         selected bank, and <strong>EXPORT ALL</strong> takes all 256: a full
-        backup of your pedal in one file, and the thing to do before running{' '}
-        <A href="/guide/bulk-apply">Bulk Apply</A>. The top bar's{' '}
+        backup of your pedal in one file. The top bar's{' '}
         <strong>LOAD</strong> and <strong>SAVE AS</strong> use a slot picker to
         pull a patch into the editor or write the current patch to a chosen slot.
       </p>
       <Shot shot={MANAGER} />
+
+      <H2>Restoring and erasing</H2>
+      <p>
+        <strong>RESTORE ZIP</strong> puts the patches of an exported ZIP back
+        into their slots. The slot comes from the start of each file name (
+        <code>7B Name.prst</code>), so keep that part if you rename files.
+        Patches that are already the same on the pedal are skipped.{' '}
+        <strong>ERASE</strong> replaces the selected patches with a blank one
+        called INIT, as the pedal has no empty slots.
+      </p>
+      <p>
+        Restoring, importing several files and erasing all show you a list of
+        what goes where first. Leave <strong>Download a backup</strong> ticked
+        and the patches about to be replaced are saved to a ZIP, which you can
+        restore to undo it. <A href="/guide/bulk-apply">Bulk Apply</A> has the
+        same option. Writing takes about two seconds per patch, and each one is
+        read back to check it. <strong>Cancel</strong> stops after the current
+        patch.
+      </p>
+      <p>
+        ZIPs exported by older versions of this app don't include the Quick
+        Access knobs or the FX loop's send and return levels. Restoring one sets
+        those to their defaults, so export a fresh backup.
+      </p>
     </>
   );
 }

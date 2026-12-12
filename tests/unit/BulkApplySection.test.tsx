@@ -28,8 +28,21 @@ describe('BulkApplySection', () => {
     fireEvent.click(screen.getByText('Apply'));
     expect(props.onApply).toHaveBeenCalledWith(
       { kind: 'banks', fromBank: 3, toBank: 4 },
-      { ctrl: true, volume: null },
+      { ctrl: true, volume: null, backup: true },
     );
+  });
+
+  it('can skip the backup, and shows one being read', () => {
+    const { props, unmount } = renderSection();
+    fireEvent.click(screen.getByText('APPLY…'));
+    fireEvent.click(screen.getByLabelText(/Download a backup/));
+    fireEvent.click(screen.getByText('Apply'));
+    expect(props.onApply).toHaveBeenCalledWith(
+      expect.anything(), expect.objectContaining({ backup: false }),
+    );
+    unmount();
+    renderSection({ progress: { phase: 'Reading', done: 5, total: 20, slot: 12 } });
+    expect(screen.getByText(/Reading 4A · 5\/20/)).toBeTruthy();
   });
 
   it('disables the CTRL copy when the patch has no assignments', () => {

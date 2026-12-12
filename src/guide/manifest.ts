@@ -186,7 +186,7 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     faq: [
       {
         q: 'Can I back up all my GP-200 patches?',
-        a: 'Yes. The patch manager bulk-exports the selected bank, or all 256 patches, to a single .zip file. Do this before running Bulk Apply.',
+        a: 'Yes. The patch manager bulk-exports the selected bank, or all 256 patches, to a single .zip file. RESTORE ZIP puts them back.',
       },
     ],
   },

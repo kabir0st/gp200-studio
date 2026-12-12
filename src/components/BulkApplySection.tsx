@@ -5,6 +5,7 @@ import {
   BANK_COUNT,
   describeScope,
   type BulkApplyProgress,
+  type BulkApplyRequest,
   type BulkScope,
 } from '@/core/bulkApply';
 
@@ -16,7 +17,7 @@ interface BulkApplySectionProps {
   connected: boolean;
   canCopyCtrl: boolean;
   progress: BulkApplyProgress | null;
-  onApply: (scope: BulkScope, apply: { ctrl: boolean; volume: number | null }) => void;
+  onApply: (scope: BulkScope, apply: BulkApplyRequest) => void;
   onCancel: () => void;
 }
 
@@ -42,6 +43,7 @@ export function BulkApplySection({
   const [applyCtrl, setApplyCtrl] = useState(true);
   const [applyVolume, setApplyVolume] = useState(false);
   const [volume, setVolume] = useState(100);
+  const [backup, setBackup] = useState(true);
   const [confirming, setConfirming] = useState(false);
 
   const running = progress !== null;
@@ -54,7 +56,7 @@ export function BulkApplySection({
     setConfirming(false);
     let volumeValue: number | null = null;
     if (applyVolume) volumeValue = volume;
-    onApply(scope, { ctrl: ctrlActive, volume: volumeValue });
+    onApply(scope, { ctrl: ctrlActive, volume: volumeValue, backup });
   }
 
   if (!connected) {
@@ -73,7 +75,7 @@ export function BulkApplySection({
         aria-live="polite"
       >
         <span style={{ color: 'var(--text-muted)' }}>
-          Writing {SysExCodec.slotToLabel(progress.slot)} · {progress.done}/{progress.total}
+          {progress.phase ?? 'Writing'} {SysExCodec.slotToLabel(progress.slot)} · {progress.done}/{progress.total}
         </span>
         <div
           className="flex-1 h-1 rounded-full overflow-hidden"
@@ -210,6 +212,14 @@ export function BulkApplySection({
             Save over {describeScope(scope)} on the device? Each patch is
             rewritten and saved; this cannot be undone.
           </p>
+          <label className="flex items-center gap-2 font-mono-display text-caption mb-2">
+            <input
+              type="checkbox"
+              checked={backup}
+              onChange={(event) => setBackup(event.target.checked)}
+            />
+            <span>Download a backup of these patches first</span>
+          </label>
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
               Cancel

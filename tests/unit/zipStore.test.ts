@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { createZip, crc32 } from '@/core/zipStore';
+import { deflateRawSync } from 'node:zlib';
+import { createZip, crc32, listZip } from '@/core/zipStore';
 
 function u16(bytes: Uint8Array, off: number): number {
   return bytes[off] | (bytes[off + 1] << 8);
@@ -64,5 +65,87 @@ describe('createZip', () => {
     expect(zip.length).toBe(22);
     expect(u32(zip, 0)).toBe(0x06054B50);
     expect(u16(zip, 8)).toBe(0);
+  });
+});
+
+describe('listZip', () => {
+  const data = new Uint8Array(3000).map((_, i) => i % 7);
+
+  /** A one-file archive packed by "another program", with an extra field in the
+   *  local header only and a comment at the end. */
+  function foreignZip(changes: { packed?: Uint8Array; size?: number; method?: number; flags?: number } = {}) {
+    const name = new TextEncoder().encode('folder/x.prst');
+    const packed = changes.packed ?? new Uint8Array(deflateRawSync(data));
+    const size = changes.size ?? data.length;
+    const header = (signature: number, length: number, at: number) => {
+      const bytes = new Uint8Array(length);
+      const view = new DataView(bytes.buffer);
+      view.setUint32(0, signature, true);
+      view.setUint16(at, changes.flags ?? 0, true);
+      view.setUint16(at + 2, changes.method ?? 8, true);
+      view.setUint32(at + 8, crc32(data), true);
+      view.setUint32(at + 12, packed.length, true);
+      view.setUint32(at + 16, size, true);
+      view.setUint16(at + 20, name.length, true);
+      return { bytes, view };
+    };
+    const local = header(0x04034B50, 30, 6);
+    local.view.setUint16(28, 5, true);
+    const central = header(0x02014B50, 46, 8);
+    const centralStart = 30 + name.length + 5 + packed.length;
+    const end = new Uint8Array(22);
+    const endView = new DataView(end.buffer);
+    endView.setUint32(0, 0x06054B50, true);
+    endView.setUint16(10, 1, true);
+    endView.setUint32(16, centralStart, true);
+    endView.setUint16(20, 7, true);
+    return new Uint8Array([
+      ...local.bytes, ...name, 0, 0, 0, 0, 0, ...packed,
+      ...central.bytes, ...name, ...end, ...new TextEncoder().encode('comment'),
+    ]);
+  }
+
+  it('reads back what createZip wrote', async () => {
+    const files = listZip(createZip([
+      { name: '1A Café.prst', data }, { name: 'empty', data: new Uint8Array(0) },
+    ]));
+    expect(files.map((file) => file.name)).toEqual(['1A Café.prst', 'empty']);
+    expect(await files[0].read()).toEqual(data);
+    expect(await files[1].read()).toEqual(new Uint8Array(0));
+  });
+
+  it('reads a compressed archive from another program', async () => {
+    const [file] = listZip(foreignZip());
+    expect(file.name).toBe('folder/x.prst');
+    expect(await file.read()).toEqual(data);
+  });
+
+  it('leaves folders out', () => {
+    expect(listZip(createZip([{ name: 'folder/', data: new Uint8Array(0) }]))).toEqual([]);
+  });
+
+  it('refuses something that is not a ZIP, or is cut short', () => {
+    expect(() => listZip(new Uint8Array(0))).toThrow('not a ZIP');
+    expect(() => listZip(new Uint8Array(5000))).toThrow('not a ZIP');
+    const zip = createZip([{ name: 'a', data }]);
+    expect(() => listZip(zip.subarray(0, zip.length - 30))).toThrow('not a ZIP');
+    expect(() => listZip(zip.subarray(100))).toThrow('damaged');
+  });
+
+  it('fails only the file that is damaged', async () => {
+    const zip = createZip([{ name: 'a', data }, { name: 'b', data }]);
+    zip[40] ^= 0xFF;
+    const [bad, good] = listZip(zip);
+    await expect(bad.read()).rejects.toThrow('damaged');
+    expect(await good.read()).toEqual(data);
+  });
+
+  it('refuses files it cannot unpack, without unpacking a bomb', async () => {
+    const readOnly = (changes: Parameters<typeof foreignZip>[0]) => listZip(foreignZip(changes))[0].read();
+    await expect(readOnly({ flags: 1 })).rejects.toThrow('password');
+    await expect(readOnly({ method: 14 })).rejects.toThrow('compression');
+    await expect(readOnly({ packed: new Uint8Array([9, 9, 9]) })).rejects.toThrow('damaged');
+    await expect(readOnly({ size: 2 ** 31 })).rejects.toThrow('too large');
+    await expect(readOnly({ size: 10 })).rejects.toThrow('damaged');
   });
 });

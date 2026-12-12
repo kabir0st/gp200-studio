@@ -131,7 +131,8 @@ export class PRSTDecoder {
     const patchPan = panSigned >= -50 && panSigned <= 50 ? panSigned : 0;
     const patchStyle = this.parser.readUint16LE(OFFSET_PATCH_STYLE);
     // Only 0/1 are known; anything else is left at parallel rather than failing.
-    const rawFxMode = this.parser.readUint16LE(OFFSET_FX_MODE);
+    // The byte after it is padding, which now and then holds leftovers.
+    const rawFxMode = this.parser.readUint8(OFFSET_FX_MODE);
     const fxLoopMode = rawFxMode === 1 ? 1 : 0;
     const patchNote = this.parser.readAscii(OFFSET_NOTE, NOTE_MAX);
 

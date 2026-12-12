@@ -20,7 +20,19 @@ export interface BulkApplyOptions {
   volume?: number;
 }
 
+/** What the user asked a bulk apply to do. */
+export interface BulkApplyRequest {
+  /** Copy the editor patch's CTRL assignments. */
+  ctrl: boolean;
+  /** Patch volume to set, or null to leave it. */
+  volume: number | null;
+  /** Download the target patches as a ZIP first. */
+  backup: boolean;
+}
+
 export interface BulkApplyProgress {
+  /** Left out while applying; a backup beforehand only reads. */
+  phase?: 'Reading' | 'Writing';
   done: number;
   total: number;
   /** Slot currently being written. */

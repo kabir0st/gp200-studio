@@ -3,6 +3,7 @@ import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { PRSTEncoder } from '@/core/PRSTEncoder';
 import { PRSTDecoder, PRST_MAGIC } from '@/core/PRSTDecoder';
+import { createDefaultPreset } from '@/core/defaultPreset';
 import type { GP200Preset } from '@/core/types';
 
 function loadRealFixture(name: string): Uint8Array | null {
@@ -231,6 +232,39 @@ describe('PRSTEncoder', () => {
     const reencoded = new Uint8Array(new PRSTEncoder().encode(edited));
     expect(reencoded[0x92]).toBe(3);
     expect(reencoded[0x93]).toBe(9);
+  });
+});
+
+describe('PRSTEncoder: values the model has no room for', () => {
+  // As found on a GP-200: NaN in params the effect doesn't use (factory patch
+  // "Spicy Bass"), an FX loop at 0/0 ("Juan Fer Ramirez"), a pan of 0x0500.
+  const param = (block: number, p: number) => 0xA0 + block * 72 + 12 + p * 4;
+  function pedalFile(): Uint8Array {
+    const file = new Uint8Array(new PRSTEncoder().encode(createDefaultPreset()));
+    file.fill(0xFF, param(0, 4), param(0, 5));
+    file.set([0, 0], 0x92);
+    file.set([0x00, 0x05], 0x3A);
+    return file;
+  }
+  const withoutChecksum = (file: Uint8Array) => file.slice(0, 0x4C6);
+  const encode = (preset: GP200Preset) => new Uint8Array(new PRSTEncoder().encode(preset));
+
+  it('keeps them when the patch is untouched', () => {
+    const file = pedalFile();
+    const preset = new PRSTDecoder(file).decode();
+    expect(preset.effects[0].params[4]).toBe(0);
+    expect([preset.fxLoopSend, preset.fxLoopReturn, preset.patchPan]).toEqual([4, 4, 0]);
+    expect(withoutChecksum(encode(preset))).toEqual(withoutChecksum(file));
+  });
+
+  it('writes what the editor shows once it is changed', () => {
+    const preset = new PRSTDecoder(pedalFile()).decode();
+    const block = preset.effects.findIndex((effect) => effect.slotIndex === 0);
+    preset.effects[block] = { ...preset.effects[block], effectId: preset.effects[block].effectId + 1 };
+    const file = encode({ ...preset, fxLoopSend: 2, patchPan: -10 });
+    expect([...file.slice(param(0, 4), param(0, 5))]).toEqual([0, 0, 0, 0]);
+    expect([file[0x92], file[0x93]]).toEqual([2, 4]);
+    expect([file[0x3A], file[0x3B]]).toEqual([0xF6, 0xFF]);
   });
 });
 

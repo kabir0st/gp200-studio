@@ -179,6 +179,9 @@ export interface UseMidiDeviceReturn {
   /** Clear cached names (except the already-pulled current bank) and re-enumerate. */
   refreshNames: () => Promise<void>;
   pullPreset: (slot: number) => Promise<GP200Preset>;
+  /** Like pullPreset, but a slot that won't answer only rejects: the connection
+   *  isn't marked as broken. For reading many slots in a row. */
+  readPatch: (slot: number) => Promise<GP200Preset>;
   /** Write a whole patch into a slot and switch the pedal to it. Resolves to the
    *  patch as read back; rejects when the slot doesn't end up holding it. */
   pushPreset: (preset: GP200Preset, slot: number) => Promise<GP200Preset>;
@@ -805,6 +808,14 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     return null;
   }, [onMidiMessage]);
 
+  const readPatch = useCallback(async (slot: number): Promise<GP200Preset> => {
+    await pauseNameLoading();
+    const chunks = await readSlot(slot);
+    if (!chunks) throw new Error("the pedal didn't answer");
+    await wait(READ_GAP_MS);
+    return SysExCodec.parseReadChunks(chunks);
+  }, [pauseNameLoading, readSlot]);
+
   /** Read one slot's name off the pedal, or null if it won't answer. There is no
    *  lighter request for this: the "name-only" variant this used to try first
    *  declared twice the length it carried, so the pedal sat waiting for the
@@ -1197,7 +1208,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     namesSyncing,
     deviceInfo, currentPreset, userIrNames, deviceState,
     connect, disconnect, loadPresetNames, syncPresetNames, refreshNames,
-    pullPreset, pushPreset, writePresetToSlot, saveToSlot, renameSlot,
+    pullPreset, readPatch, pushPreset, writePresetToSlot, saveToSlot, renameSlot,
     bulkApply, bulkApplyProgress, cancelBulkApply,
     // Send operations + device-callback registration are owned by useMidiSend.
     sendEffectChange: send.sendEffectChange,

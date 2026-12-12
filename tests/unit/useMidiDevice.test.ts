@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SysExCodec } from '@/core/SysExCodec';
 import { createDefaultPreset } from '@/core/defaultPreset';
 import { useMidiDevice } from '@/hooks/useMidiDevice';
-import { FakePedal, type FakePedalOptions } from '../support/fakePedal';
+import { FakePedal, withoutNoise, type FakePedalOptions } from '../support/fakePedal';
 
 beforeEach(() => {
   localStorage.clear(); // the slot-name cache would otherwise hide a failed read
@@ -211,7 +211,7 @@ describe('useMidiDevice: writing a whole patch (#9)', () => {
     const pulled = await settle(() => device.current.pullPreset(7));
     await settle(() => device.current.pushPreset({ ...pulled, slotIndex: 160 }, 160));
     const blank = (dump: Uint8Array) => {
-      const copy = dump.slice();
+      const copy = withoutNoise(dump);
       for (const slotByte of [6, 12, 104]) copy[slotByte] = 0;
       return copy;
     };
