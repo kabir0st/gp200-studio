@@ -17,7 +17,7 @@ import { barSecondsFromTempo } from '@/core/looperTransport';
 import { SIGNATURES } from '@/core/drumMachine';
 import { PRSTDecoder } from '@/core/PRSTDecoder';
 import { PRSTEncoder } from '@/core/PRSTEncoder';
-import { pushPresetToDevice, type PushProgress } from '@/core/devicePush';
+import { PUSH_PASSES, pushPresetToDevice, type PushProgress } from '@/core/devicePush';
 import { EFFECT_MAP } from '@/core/effectNames';
 import type { GP200Preset } from '@/core/types';
 
@@ -336,7 +336,7 @@ function App() {
     pushAbortRef.current?.abort();
     const ac = new AbortController();
     pushAbortRef.current = ac;
-    setPushProgress({ completed: 0, total: decoded.effects.length * 2, phase: 'configuring' });
+    setPushProgress({ completed: 0, total: decoded.effects.length * PUSH_PASSES, phase: 'configuring' });
     try {
       await pushPresetToDevice(
         decoded,

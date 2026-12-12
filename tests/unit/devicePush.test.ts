@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { pushPresetToDevice, type PresetPushSender } from '@/core/devicePush';
+import { controlWriteOrder, pushPresetToDevice, type PresetPushSender } from '@/core/devicePush';
+import { EFFECT_PARAMS } from '@/core/effectParams';
 import type { GP200Preset } from '@/core/types';
 
 // Minimal recorder: logs every send and every sleep into one ordered array
@@ -243,20 +244,69 @@ describe('pushPresetToDevice', () => {
     expect(events.some((e) => e.startsWith('ctrl:'))).toBe(false);
   });
 
-  it('reports progress per block across both passes, ending with a done phase', async () => {
+  it('reports progress per block across every pass, ending with a done phase', async () => {
     const { sender, sleep } = makeRecorder();
     const updates: string[] = [];
     await pushPresetToDevice(twoBlockPreset(), sender, {
       sleep,
       onProgress: (p) => updates.push(`${p.phase}:${p.completed}/${p.total}`),
     });
-    // 2 blocks × 2 passes = 4 work units; pass 1 = configuring, pass 2 = finalizing.
+    // 2 blocks × 3 passes = 6 work units; pass 1 = configuring, the rest = finalizing.
     expect(updates).toEqual([
-      'configuring:1/4',
-      'configuring:2/4',
-      'finalizing:3/4',
-      'finalizing:4/4',
-      'done:4/4',
+      'configuring:1/6',
+      'configuring:2/6',
+      'finalizing:3/6',
+      'finalizing:4/6',
+      'finalizing:5/6',
+      'finalizing:6/6',
+      'done:6/6',
     ]);
+  });
+
+  it('stops between two params when aborted, not at the end of the block', async () => {
+    const { events, sender } = makeRecorder();
+    const ac = new AbortController();
+    const sleep = async () => {
+      if (events.some((e) => e.startsWith('param:'))) ac.abort();
+    };
+    await pushPresetToDevice(twoBlockPreset(), sender, { sleep, signal: ac.signal });
+    expect(events).toEqual(['fx:0:17', 'param:0:0:5']);
+  });
+
+  it('finishes with each block\'s real controls in an order that sticks (#9)', async () => {
+    const cab = 0x0A000000; // controls at 1, 5 and 6, none at 0
+    const params = new Array(15).fill(0);
+    params[1] = 62;
+    params[5] = 80;
+    params[6] = 9000;
+    const { events, sender, sleep } = makeRecorder();
+    const preset = {
+      ...twoBlockPreset(),
+      effects: [{ slotIndex: 5, enabled: true, effectId: cab, params }],
+    } as unknown as GP200Preset;
+    await pushPresetToDevice(preset, sender, { sleep });
+    const nonSleep = events.filter((e) => !e.startsWith('sleep:'));
+    expect(nonSleep.slice(nonSleep.indexOf('author:Tester') + 1)).toEqual([
+      'param:5:1:62', 'param:5:1:62', 'param:5:5:80', 'param:5:6:9000', 'param:5:1:62',
+    ]);
+  });
+});
+
+describe('controlWriteOrder', () => {
+  it('sends every control, the first one twice, and no selector after a knob', () => {
+    for (const [id, controls] of Object.entries(EFFECT_PARAMS)) {
+      if (controls.length === 0) continue;
+      const order = controlWriteOrder(Number(id));
+      const isKnob = (idx: number) => controls.find((c) => c.idx === idx)!.type === 'knob';
+      expect(order[0]).toBe(controls[0].idx);
+      const body = order.slice(1); // the first message is the one that gets lost
+      expect(new Set(body)).toEqual(new Set(controls.map((c) => c.idx)));
+      const firstKnob = body.findIndex(isKnob);
+      if (firstKnob >= 0) expect(body.slice(firstKnob).every(isKnob)).toBe(true);
+    }
+  });
+
+  it('has nothing to say about an effect it does not know', () => {
+    expect(controlWriteOrder(0x11)).toEqual([]);
   });
 });
