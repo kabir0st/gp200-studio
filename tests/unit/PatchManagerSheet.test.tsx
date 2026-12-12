@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { PatchManagerSheet } from '@/components/PatchManagerSheet';
+import { PRSTEncoder } from '@/core/PRSTEncoder';
+import { createDefaultPreset } from '@/core/defaultPreset';
+import { createZip } from '@/core/zipStore';
 
 function makeNames(): (string | null)[] {
   const names = new Array<string | null>(256).fill(null);
@@ -25,6 +28,7 @@ function renderSheet(overrides: Partial<Parameters<typeof PatchManagerSheet>[0]>
     bulkProgress: null,
     onCancelBulk: vi.fn(),
     onImportToSlot: vi.fn().mockResolvedValue(undefined),
+    onWriteSlots: vi.fn().mockResolvedValue(undefined),
     onCopySlot: vi.fn().mockResolvedValue(undefined),
     onPasteToSlot: vi.fn().mockResolvedValue(undefined),
     onSwapSlots: vi.fn().mockResolvedValue(undefined),
@@ -139,8 +143,10 @@ describe('PatchManagerSheet', () => {
   });
 
   it('shows bulk progress with a cancel control', () => {
-    const { props } = renderSheet({ bulkProgress: { done: 12, total: 256 } });
-    expect(screen.getByText('12/256')).toBeTruthy();
+    const { props } = renderSheet({
+      bulkProgress: { phase: 'Reading', done: 12, total: 256, slot: 12 },
+    });
+    expect(screen.getByText('Reading 12/256')).toBeTruthy();
     fireEvent.click(screen.getByText('cancel'));
     expect(props.onCancelBulk).toHaveBeenCalled();
   });
@@ -230,5 +236,130 @@ describe('PatchManagerSheet: selection and arrange', () => {
     expect(screen.getByRole('alert').textContent).toContain('15A, 15C');
     fireEvent.click(screen.getByLabelText('Dismiss error'));
     expect(onDismissError).toHaveBeenCalledOnce();
+  });
+});
+
+describe('PatchManagerSheet: writing many slots (#10, #11)', () => {
+  const prst = (patchName: string) => (
+    new Uint8Array(new PRSTEncoder().encode({ ...createDefaultPreset(), patchName }))
+  );
+  const pick = (accept: string, files: File[]) => {
+    const inputs = document.querySelectorAll<HTMLInputElement>(`input[type="file"][accept="${accept}"]`);
+    fireEvent.change(inputs[inputs.length - 1], { target: { files } });
+  };
+  const panel = () => screen.findByRole('alertdialog');
+  const rows = (prompt: HTMLElement) => (
+    within(within(prompt).getByRole('list', { name: 'Patches to write' }))
+      .getAllByRole('listitem').map((row) => row.textContent)
+  );
+  const written = (props: { onWriteSlots: ReturnType<typeof vi.fn> }) => (
+    props.onWriteSlots.mock.calls[0][0].map(
+      ({ slot, preset }: { slot: number; preset: { patchName: string } }) => [slot, preset.patchName],
+    )
+  );
+
+  it('RESTORE ZIP shows what goes where, then writes it with a backup', async () => {
+    const { props } = renderSheet();
+    const zip = createZip([
+      { name: '1B Solo.prst', data: prst('Solo') },
+      { name: 'notes/Odd.prst', data: prst('Odd') },
+    ]);
+    pick('.zip', [new File([zip], 'mine.zip')]);
+    const prompt = await panel();
+    expect(prompt).toHaveTextContent('Restore mine.zip?');
+    expect(rows(prompt)).toEqual(['1B← Solonow: Crunch']);
+    expect(prompt).toHaveTextContent(/left out.*notes\/Odd\.prst/);
+    expect(props.onWriteSlots).not.toHaveBeenCalled();
+    fireEvent.click(within(prompt).getByText('WRITE 1 PATCH'));
+    expect(written(props)).toEqual([[1, 'Solo']]);
+    expect(props.onWriteSlots.mock.calls[0][1]).toBe(true);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('says what is wrong with a file that is not a ZIP, and offers no write', async () => {
+    renderSheet();
+    pick('.zip', [new File(['hello'], 'mine.zip')]);
+    const prompt = await panel();
+    expect(prompt).toHaveTextContent('mine.zip: not a ZIP file');
+    expect(within(prompt).queryByText(/WRITE/)).toBeNull();
+    fireEvent.click(within(prompt).getByText('Close'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('importing several files fills the slots from the selected one on', async () => {
+    const { props } = renderSheet();
+    fireEvent.click(screen.getByText('Crunch'));
+    pick('.prst', [new File([prst('B')], 'b.prst'), new File([prst('A')], 'a.prst')]);
+    const prompt = await panel();
+    expect(prompt).toHaveTextContent('Import 2 files, starting at 1B?');
+    fireEvent.click(within(prompt).getByLabelText(/Download a backup/));
+    fireEvent.click(within(prompt).getByText('WRITE 2 PATCHES'));
+    expect(written(props)).toEqual([[1, 'A'], [2, 'B']]);
+    expect(props.onWriteSlots.mock.calls[0][1]).toBe(false);
+  });
+
+  it('importing one file keeps the simple overwrite prompt', async () => {
+    const { props } = renderSheet();
+    fireEvent.click(screen.getByText('Crunch'));
+    pick('.prst', [new File([prst('A')], 'a.prst')]);
+    const prompt = await panel();
+    expect(prompt).toHaveTextContent('Overwrite 1B “Crunch”');
+    fireEvent.click(within(prompt).getByText('Overwrite'));
+    expect(props.onImportToSlot).toHaveBeenCalledWith(1, prst('A'));
+    expect(props.onWriteSlots).not.toHaveBeenCalled();
+  });
+
+  it('ERASE asks first, and covers the whole selection', async () => {
+    const { props } = renderSheet();
+    fireEvent.click(screen.getByText('Clean'));
+    fireEvent.click(screen.getByText('Crunch'), { shiftKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'ERASE' }));
+    const prompt = await panel();
+    fireEvent.click(within(prompt).getByText('Cancel'));
+    expect(props.onWriteSlots).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'ERASE' }));
+    fireEvent.click(within(await panel()).getByText('WRITE 2 PATCHES'));
+    expect(written(props)).toEqual([[0, 'INIT'], [1, 'INIT']]);
+  });
+
+  it('asks one question at a time', async () => {
+    renderSheet();
+    fireEvent.click(screen.getByText('Clean'));
+    pick('.prst', [new File([prst('One')], 'One.prst')]);
+    await vi.waitFor(() => expect(screen.getByText('Overwrite')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'ERASE' }));
+    expect(screen.getAllByRole('alertdialog')).toHaveLength(1);
+    expect(screen.queryByText('Overwrite')).toBeNull();
+  });
+
+  it('cannot be closed while patches are being written', async () => {
+    let finish = () => {};
+    const { props } = renderSheet({
+      onWriteSlots: vi.fn(() => new Promise<void>((resolve) => { finish = resolve; })),
+    });
+    fireEvent.click(screen.getByText('Clean'));
+    fireEvent.click(screen.getByRole('button', { name: 'ERASE' }));
+    fireEvent.click(within(await panel()).getByText('WRITE 1 PATCH'));
+    const close = screen.getByLabelText('Close patch manager');
+    expect(close).toBeDisabled();
+    // FILE's import would save over the patch being written, and its export
+    // closes the sheet.
+    const fileButtons = [screen.getByText('IMPORT .PRST'), screen.getByText('EXPORT .PRST')];
+    fileButtons.forEach((fileButton) => expect(fileButton).toBeDisabled());
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(props.onClose).not.toHaveBeenCalled();
+    finish();
+    await vi.waitFor(() => expect(close).toBeEnabled());
+    fileButtons.forEach((fileButton) => expect(fileButton).toBeEnabled());
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(props.onClose).toHaveBeenCalledOnce();
+  });
+
+  it('shows how the last run went', () => {
+    const onDismissNotice = vi.fn();
+    renderSheet({ noticeMessage: '3 patches written.', onDismissNotice });
+    expect(screen.getByText('3 patches written.')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Dismiss message'));
+    expect(onDismissNotice).toHaveBeenCalledOnce();
   });
 });

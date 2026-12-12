@@ -1,8 +1,9 @@
 /**
- * Minimal STORE-only (no compression) ZIP writer for bundling bulk .prst
- * exports into a single download. Framework-agnostic on purpose: a full
- * JSZip dependency is overkill for "concatenate N small binary files", and
- * firing 256 separate downloads trips popup blocking.
+ * Minimal ZIP writer and reader for bundles of .prst files. Framework-agnostic
+ * on purpose: a full JSZip dependency is overkill for "concatenate N small
+ * binary files", and firing 256 separate downloads trips popup blocking.
+ * Writes STORE (no compression) only, but reads DEFLATE as well, because a
+ * backup that was unpacked and zipped again comes back compressed.
  *
  * Layout per the PKWARE APPNOTE: [local header + data]×N, then the central
  * directory, then the end-of-central-directory record. All fields LE.
@@ -122,4 +123,103 @@ export function createZip(entries: ZipEntry[]): Uint8Array<ArrayBuffer> {
   view.setUint16(pos + 20, 0, true);                  // comment length
 
   return out;
+}
+
+export interface ZipFile {
+  /** Path inside the archive. */
+  name: string;
+  /** Unpack this file. Rejects when it is damaged or packed in a way we can't
+   *  read, so that one bad file doesn't cost the user the rest. */
+  read: () => Promise<Uint8Array>;
+}
+
+const EOCD_SIGNATURE = 0x06054B50;
+const CENTRAL_SIGNATURE = 0x02014B50;
+const LOCAL_SIGNATURE = 0x04034B50;
+/** The end record is followed by a comment of at most this many bytes. */
+const MAX_COMMENT = 0xFFFF;
+const FLAG_ENCRYPTED = 0x0001;
+const METHOD_STORE = 0;
+const METHOD_DEFLATE = 8;
+/** Far above any .prst (1224 bytes), and low enough that a crafted archive
+ *  can't unpack into all of the tab's memory. */
+const MAX_FILE_SIZE = 1024 * 1024;
+
+async function inflate(packed: Uint8Array<ArrayBuffer>, size: number): Promise<Uint8Array> {
+  const reader = new Response(packed).body!
+    .pipeThrough(new DecompressionStream('deflate-raw'))
+    .getReader();
+  const out = new Uint8Array(size);
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    // The declared size is only a claim. Stop as soon as it proves false.
+    if (length + value.length > size) {
+      await reader.cancel();
+      throw new Error('file is damaged');
+    }
+    out.set(value, length);
+    length += value.length;
+  }
+  if (length !== size) throw new Error('file is damaged');
+  return out;
+}
+
+/** List the files in a ZIP archive, folders left out. Throws if `zip` isn't one. */
+export function listZip(zip: Uint8Array): ZipFile[] {
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  let end = zip.length - EOCD_SIZE;
+  const earliest = Math.max(0, end - MAX_COMMENT);
+  while (end >= earliest && view.getUint32(end, true) !== EOCD_SIGNATURE) end--;
+  if (end < earliest) throw new Error('not a ZIP file');
+
+  const count = view.getUint16(end + 10, true);
+  const files: ZipFile[] = [];
+  let pos = view.getUint32(end + 16, true);
+  for (let i = 0; i < count; i++) {
+    if (pos + CENTRAL_HEADER_SIZE > end || view.getUint32(pos, true) !== CENTRAL_SIGNATURE) {
+      throw new Error('ZIP file is damaged');
+    }
+    const flags = view.getUint16(pos + 8, true);
+    const method = view.getUint16(pos + 10, true);
+    const crc = view.getUint32(pos + 16, true);
+    const packedSize = view.getUint32(pos + 20, true);
+    const size = view.getUint32(pos + 24, true);
+    const nameLength = view.getUint16(pos + 28, true);
+    const localOffset = view.getUint32(pos + 42, true);
+    const nameStart = pos + CENTRAL_HEADER_SIZE;
+    const name = new TextDecoder().decode(zip.subarray(nameStart, nameStart + nameLength));
+    pos = nameStart + nameLength
+      + view.getUint16(pos + 30, true)  // extra field
+      + view.getUint16(pos + 32, true); // comment
+    if (name.endsWith('/')) continue;
+
+    files.push({
+      name,
+      read: async () => {
+        if (flags & FLAG_ENCRYPTED) throw new Error('file is password-protected');
+        if (size > MAX_FILE_SIZE) throw new Error('file is too large');
+        if (
+          localOffset + LOCAL_HEADER_SIZE > zip.length
+          || view.getUint32(localOffset, true) !== LOCAL_SIGNATURE
+        ) throw new Error('file is damaged');
+        // The local header can carry a different extra field, so measure it.
+        const start = localOffset + LOCAL_HEADER_SIZE
+          + view.getUint16(localOffset + 26, true)
+          + view.getUint16(localOffset + 28, true);
+        const packed = zip.slice(start, start + packedSize);
+        let data: Uint8Array;
+        if (method === METHOD_STORE) data = packed;
+        else if (method === METHOD_DEFLATE) {
+          data = await inflate(packed, size).catch(() => {
+            throw new Error('file is damaged');
+          });
+        } else throw new Error('file uses a compression this app can\'t read');
+        if (data.length !== size || crc32(data) !== crc) throw new Error('file is damaged');
+        return data;
+      },
+    });
+  }
+  return files;
 }

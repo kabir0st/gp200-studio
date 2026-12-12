@@ -49,7 +49,8 @@ export interface AnalyticsParams {
   panel_open: { panel: PanelId; ui_mode: UiMode };
   nav_tab: { tab: MobileTabId };
 
-  preset_import: { target: 'editor' | 'slot'; ok: boolean };
+  /** 'bulk' = a run of slot writes: a ZIP restore, several files, or an erase. */
+  preset_import: { target: 'editor' | 'slot' | 'bulk'; ok: boolean };
   preset_export: { scope: 'editor' | 'slot' | 'bulk' };
   /** Bulk CTRL/volume write across many slots. `done` = patches written. */
   bulk_apply: { ok: boolean; done?: number; cancelled?: boolean };

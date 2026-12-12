@@ -16,7 +16,7 @@ import { RemotePanel } from './RemotePanel';
 import { DeviceStatePanel } from './DeviceStatePanel';
 import { BulkApplySection } from '@/components/BulkApplySection';
 import type { DeviceStateDump } from '@/core/SysExCodec';
-import type { BulkApplyProgress, BulkScope } from '@/core/bulkApply';
+import type { BulkApplyProgress, BulkApplyRequest, BulkScope } from '@/core/bulkApply';
 import { DrumMachinePanel } from './DrumMachinePanel';
 import type { CCCommand } from '@/core/ccControl';
 import type { DrumMachineApi } from '@/hooks/useDrumMachine';
@@ -134,7 +134,7 @@ export interface PedalBoardProps {
   deviceState: DeviceStateDump | null;
   /* bulk apply (PATCH SETTINGS drawer): CTRL/volume across many patches */
   canCopyCtrl: boolean;
-  onBulkApply: (scope: BulkScope, apply: { ctrl: boolean; volume: number | null }) => void;
+  onBulkApply: (scope: BulkScope, apply: BulkApplyRequest) => void;
   bulkApplyProgress: BulkApplyProgress | null;
   onCancelBulkApply: () => void;
   /* stage theme: the board's power switch drives it (see hooks/useTheme.ts) */

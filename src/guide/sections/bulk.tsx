@@ -42,8 +42,8 @@ export function BulkBody() {
           automatically and in order. So it needs a connected device, it takes
           about a second per patch, and{' '}
           <strong>it overwrites the target patches' existing settings</strong>.
-          Back up first with the patch manager's bulk ZIP export if you aren't
-          sure.
+          Leave <strong>Download a backup</strong> ticked to save those patches
+          to a ZIP first. The patch manager's RESTORE ZIP puts them back.
         </p>
       </Note>
     </>
