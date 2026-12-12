@@ -171,7 +171,7 @@ const sgn = (v: number): string => (v >= 0 ? `+${f1(v)}` : f1(v));
 
 /** One short sentence for a quality summary. It describes OUR model of the SnapTone, not the pedal. */
 export function qualitySentence(levels: readonly LevelSummary[]): string {
-  const tail = ' This describes our model of the SnapTone, not the pedal itself, which has not been measured against it.';
+  const tail = ' This describes our model of the SnapTone. On a real GP-200 it matched this model for the six NAM files tried, but not every file has been tried.';
   if (levels.length === 0) return `No levels were checked.${tail}`;
   const count = (v: LevelQuality['verdict']): number => levels.filter((l) => l.verdict === v).length;
   const rank = (v: LevelQuality['verdict']): number => (v === 'close' ? 0 : v === 'noticeably different' ? 1 : 2);

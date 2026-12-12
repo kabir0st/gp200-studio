@@ -279,7 +279,7 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     faq: [
       {
         q: 'Can the GP-200 run NAM files?',
-        a: 'No. The pedal does not run NAM files. GP200 Studio turns a WaveNet NAM file into a simpler SnapTone that behaves as much like it as it can, lets you listen to the result in your browser, and sends it to one of the 10 SnapTone slots. It is an approximation, and this first version has not been compared on a real pedal yet.',
+        a: 'No. The pedal does not run NAM files. GP200 Studio turns a WaveNet NAM file into a simpler SnapTone that behaves as much like it as it can, lets you listen to the result in your browser, and sends it to one of the 10 SnapTone slots. It is an approximation: with six test files the pedal played what the app predicted, and clean to crunchy amps match well while high-gain ones do not.',
       },
     ],
   },

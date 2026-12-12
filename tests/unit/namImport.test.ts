@@ -102,7 +102,7 @@ describe('qualitySentence', () => {
     expect(qualitySentence([lv('close', -20)])).toMatch(/close/);
     expect(qualitySentence([lv('very different', 2), lv('very different', 3)])).toMatch(/very different/);
     expect(qualitySentence([lv('close', -20), lv('noticeably different', -5)])).toMatch(/1 of 2 levels/);
-    for (const s of [qualitySentence([]), qualitySentence([lv('close', -20)])]) expect(s).toMatch(/not the pedal/);
+    for (const s of [qualitySentence([]), qualitySentence([lv('close', -20)])]) expect(s).toMatch(/our model of the SnapTone/);
   });
 });
 
@@ -120,7 +120,7 @@ describe('importNam (main thread)', () => {
     expect(nam.some((v) => Math.abs(v) > 1e-4)).toBe(true);
     expect(pedal.some((v) => Math.abs(v) > 1e-4)).toBe(true);
     expect(r.quality.levels.map((l) => l.name)).toEqual(['clean', 'crunch', 'loud']);
-    expect(r.quality.sentence).toMatch(/not the pedal/);
+    expect(r.quality.sentence).toMatch(/our model of the SnapTone/);
     expect(stages).toEqual(['reading', 'rendering the NAM', 'fitting', 'checking', 'preparing the preview']);
   });
 

@@ -692,6 +692,22 @@ export function PatchManagerSheet({
         </div>
       )}
 
+      {/* Without a pedal the NAM import can still be opened, to listen (sending needs the pedal). */}
+      {!connected && onUploadSnapTone && (
+        <div className="px-4 py-2 flex-shrink-0" style={{ borderBottom: '1px solid var(--border-active)' }}>
+          <button
+            type="button"
+            onClick={() => setNamDialogOpen(true)}
+            className="font-mono-display text-caption min-h-10 px-2 rounded border border-border-active
+              hover:border-accent hover:text-accent"
+            style={{ color: 'var(--text-secondary)' }}
+            title="Open a NAM amp model and listen to it. Sending it to the pedal needs the pedal connected."
+          >
+            Import NAM… (listen without the pedal)
+          </button>
+        </div>
+      )}
+
       {/* Name-loading progress */}
       {connected && namesLoading && (
         <div className="flex items-center gap-2 px-4 py-1.5 flex-shrink-0">

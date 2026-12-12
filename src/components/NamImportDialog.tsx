@@ -420,8 +420,8 @@ function NamBody({ onClose, connected, readSlots, upload, initialNamText, sendin
           </h2>
           <p className="text-caption mt-1" style={secondary}>
             Pick a Neural Amp Modeler (.nam) file, listen to what the pedal will get, then choose which of the
-            pedal&apos;s {SNAPTONE_SLOTS} SnapTone slots it goes into. This is a first version and has not been
-            compared on a real pedal yet.
+            pedal&apos;s {SNAPTONE_SLOTS} SnapTone slots it goes into. Checked on a real pedal with six NAM files:
+            clean and crunch amps come out close, high-gain ones do not.
           </p>
         </div>
         <button

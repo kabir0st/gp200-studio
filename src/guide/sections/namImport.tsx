@@ -84,8 +84,8 @@ export function NamImportBody() {
       <p>
         Under the buttons a sentence and a small table say how close the
         SnapTone is to the NAM at three input levels: clean, crunch and loud.
-        The numbers describe our model of the SnapTone, not the pedal itself, and
-        the sentence says so. If the app thinks the match is poor, it says that
+        The numbers describe our model of the SnapTone. We checked on a real
+        GP-200 that it plays like that model, but only with a few NAM files. If the app thinks the match is poor, it says that
         too, and any warnings are listed below it.
       </p>
 
@@ -134,9 +134,10 @@ export function NamImportBody() {
         </li>
         <li>
           <strong>The result sounds different on the pedal.</strong> Possible:
-          the listening here is our model of the SnapTone, and it has not been
-          compared on a real pedal yet. Please do not rely on it for important
-          sounds before trying it.
+          the listening here is our model of the SnapTone. On a real pedal it
+          matched for six test NAM files, but high-gain captures are only a
+          rough match even in the model. Please try the result on the pedal
+          before relying on it.
         </li>
         <li>
           <strong>Preparing fails.</strong> The message says why; usually the
@@ -156,7 +157,7 @@ export function NamImportBody() {
           The app cannot hear the SnapTone through the pedal. Listen on the
           pedal itself to judge the real result.
         </li>
-        <li>It has been written for the GP-200 and not yet tried on a real one.</li>
+        <li>It has been tried on one real GP-200 with six NAM files; every file is different.</li>
       </List>
     </>
   );
