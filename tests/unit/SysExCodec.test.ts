@@ -1326,29 +1326,6 @@ describe('SysExCodec: param-change display-value field (#80)', () => {
   });
 });
 
-describe('SysExCodec: buildNameReadRequest', () => {
-  it('is identical to buildReadRequest except sub=0x20', () => {
-    const full = SysExCodec.buildReadRequest(0x3E);
-    const nameOnly = SysExCodec.buildNameReadRequest(0x3E);
-    expect(nameOnly.length).toBe(full.length);
-    expect(nameOnly[8]).toBe(0x11);
-    expect(nameOnly[9]).toBe(0x20);
-    for (let i = 0; i < full.length; i++) {
-      if (i === 9) continue;
-      expect(nameOnly[i]).toBe(full[i]);
-    }
-    expect(nameOnly[nameOnly.length - 1]).toBe(0xF7);
-  });
-
-  it('nibble-encodes the slot at [25-26], [37-38], [41-42]', () => {
-    const msg = SysExCodec.buildNameReadRequest(0xFE);
-    for (const off of [25, 37, 41]) {
-      expect(msg[off]).toBe(0x0F);
-      expect(msg[off + 1]).toBe(0x0E);
-    }
-  });
-});
-
 describe('SysExCodec: control records in device dumps', () => {
   it('attaches CTRL/EXP assignments when the dump carries tail records', () => {
     const decoded = buildDecodedPreset('CtrlPreset', 9);

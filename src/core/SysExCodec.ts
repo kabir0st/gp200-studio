@@ -116,21 +116,6 @@ export const SysExCodec = {
     ]);
   },
 
-  /**
-   * Name-only slot read: identical request shape to buildReadRequest but
-   * sub=0x20 instead of 0x10. The device answers with a single sub=0x18
-   * chunk (offset 0) whose decoded[28:44] is the preset name, the same
-   * layout parsePresetName already handles. Documented for firmware 1.8.0
-   * (toneforge sysex-protocol.md); much faster than pulling all 7 chunks
-   * when enumerating all 256 slots, so callers should probe once and fall
-   * back to buildReadRequest on timeout.
-   */
-  buildNameReadRequest(slot: number): Uint8Array {
-    const msg = this.buildReadRequest(slot);
-    msg[9] = 0x20;
-    return msg;
-  },
-
   parsePresetName(sysexMsg: Uint8Array): string {
     // Extract nibble data from a sub=0x18 chunk (offset must be 0)
     // sysexMsg layout: [F0 header(10B)][slot(1B)][off_lo(1B)][off_hi(1B)][nibble_data...][F7]

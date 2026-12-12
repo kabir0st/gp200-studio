@@ -11,6 +11,7 @@ import type { GP200Preset } from '@/core/types';
 import type { CCCommand } from '@/core/ccControl';
 import { presetNameCacheKey, loadCachedNames, saveCachedNames } from '@/core/presetNameCache';
 import type { BulkApplyOptions, BulkApplyProgress } from '@/core/bulkApply';
+import { createPresetReadCollector } from '@/core/presetRead';
 import { track } from '@/core/analytics';
 import { PRSTEncoder } from '@/core/PRSTEncoder';
 import {
@@ -22,6 +23,12 @@ import {
 import { useMidiSend } from './useMidiSend';
 
 const READ_TIMEOUT_MS = 3000;
+/** Per attempt, when reading a slot only for its name. Replies take ~20 ms. */
+const NAME_READ_TIMEOUT_MS = 500;
+/** Pause between back-to-back reads, as the official editor leaves. */
+const READ_GAP_MS = 20;
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function isSysEx(data: Uint8Array, cmd: number, sub: number): boolean {
   return (
@@ -286,6 +293,44 @@ function collectChunks(
   });
 }
 
+/**
+ * Read one stored patch: send the request, then wait for that slot's complete
+ * reply. Resolving any earlier would let the next request overlap the chunks
+ * still arriving, which the pedal answers by going quiet.
+ */
+function readPresetChunks(
+  input: GP200Input,
+  output: GP200Output,
+  slot: number,
+  timeoutMs: number,
+  baseHandler: (event: { data: unknown }) => void,
+): Promise<Uint8Array[]> {
+  return new Promise((resolve, reject) => {
+    const collect = createPresetReadCollector(slot);
+    const handler = (event: { data: unknown }) => {
+      const data = getBytes(event.data);
+      baseHandler(event);
+      if (!isSysEx(data, 0x12, 0x18)) return;
+      const chunks = collect(data);
+      if (!chunks) return;
+      release();
+      resolve(chunks);
+    };
+    const timer = setTimeout(() => {
+      release();
+      reject(new Error('Read timeout'));
+    }, timeoutMs);
+    // Hand the input back only while it is still ours, so a late timeout can't
+    // unhook a read that has started since.
+    function release() {
+      clearTimeout(timer);
+      if (input.onmidimessage === handler) input.onmidimessage = baseHandler;
+    }
+    input.onmidimessage = handler;
+    output.send(SysExCodec.buildReadRequest(slot));
+  });
+}
+
 export function useMidiDevice(): UseMidiDeviceReturn {
   const [status, setStatus] = useState<UseMidiDeviceReturn['status']>('disconnected');
   // Synchronous mirror of `status` for callbacks that must not re-create when it
@@ -316,10 +361,6 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   // localStorage cache key for this device's slot names (deviceType + port name),
   // computed during the handshake. null until connected / storage unavailable.
   const cacheKeyRef        = useRef<string | null>(null);
-  // Whether the fast name-only read (sub=0x20, documented for fw 1.8.0) works
-  // on this device. null = untested; probed once per connection, then either
-  // used for every slot or permanently bypassed in favor of full reads.
-  const fastNameReadRef    = useRef<boolean | null>(null);
   // While a flash push bounces the device across slots (park → write →
   // return), the device echoes each hop as a preset-change frame. Acting on
   // those would pull the park slot into the editor mid-save; ignore echoes
@@ -641,8 +682,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
           const label = SysExCodec.slotToLabel(s);
           setHandshakeStep(`Slot ${label}…`);
           try {
-            output.send(SysExCodec.buildReadRequest(s));
-            const chunks = await collectChunks(input, 0x12, 0x18, 7, READ_TIMEOUT_MS, onMidiMessage);
+            const chunks = await readPresetChunks(input, output, s, READ_TIMEOUT_MS, onMidiMessage);
             const p = SysExCodec.parseReadChunks(chunks);
             bankPresets[i] = p;
             setHandshakeStep(`Slot ${label} · ${p.patchName}`);
@@ -700,7 +740,6 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     setCurrentPreset(null);
     setUserIrNames([]);
     setDeviceState(null);
-    fastNameReadRef.current = null;
   }, []);
 
   /** Abort background name loading and wait for it to stop */
@@ -716,53 +755,20 @@ export function useMidiDevice(): UseMidiDeviceReturn {
 
   const pullPreset = useCallback(async (slot: number): Promise<GP200Preset> => {
     await pauseNameLoading();
-    return new Promise((resolve, reject) => {
-      if (!outputRef.current || !inputRef.current) {
-        reject(new Error('Not connected'));
-        return;
-      }
-      const chunks: Uint8Array[] = [];
-      let attempts = 0;
-      let timer: ReturnType<typeof setTimeout>;
-
-      function tryRequest() {
-        chunks.length = 0;
-        timer = setTimeout(() => {
-          if (attempts < 1) {
-            attempts++;
-            tryRequest();
-          } else {
-            if (inputRef.current) inputRef.current.onmidimessage = onMidiMessage;
-            setStatus('error');
-            setErrorMessage('Read timeout');
-            reject(new Error('Read timeout'));
-          }
-        }, READ_TIMEOUT_MS);
-
-        if (inputRef.current) {
-          inputRef.current.onmidimessage = (event: { data: unknown }) => {
-            const data = getBytes(event.data);
-            console.log('[GP-200] pull rx:', Array.from(data).map(b => b.toString(16).padStart(2,'0')).join(' '));
-            onMidiMessage(event);
-            if (isSysEx(data, 0x12, 0x18)) {
-              chunks.push(data);
-              if (chunks.length === 7) {
-                clearTimeout(timer);
-                if (inputRef.current) inputRef.current.onmidimessage = onMidiMessage;
-                try { resolve(SysExCodec.parseReadChunks(chunks)); }
-                catch (e) { reject(e); }
-              }
-            }
-          };
-        }
-
-        const req = SysExCodec.buildReadRequest(slot);
-        console.log('[GP-200] pull tx:', Array.from(req).map(b => b.toString(16).padStart(2,'0')).join(' '));
-        outputRef.current!.send(req);
-      }
-
-      tryRequest();
-    });
+    if (!outputRef.current || !inputRef.current) throw new Error('Not connected');
+    const input = inputRef.current;
+    const output = outputRef.current;
+    const read = () => readPresetChunks(input, output, slot, READ_TIMEOUT_MS, onMidiMessage);
+    console.log(`[GP-200] pull: slot=${slot} (${SysExCodec.slotToLabel(slot)})`);
+    let chunks: Uint8Array[];
+    try {
+      chunks = await read().catch(read); // one retry
+    } catch (err) {
+      setStatus('error');
+      setErrorMessage('Read timeout');
+      throw err;
+    }
+    return SysExCodec.parseReadChunks(chunks);
   }, [onMidiMessage, pauseNameLoading]);
 
   const pushPreset = useCallback(async (preset: GP200Preset, slot: number): Promise<void> => {
@@ -951,47 +957,32 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     setCurrentSlot(slot); currentSlotRef.current = slot;
   }, [pauseNameLoading, persistNames]);
 
-  /** Request one slot's name. Fast path (sub=0x20 name-only read, fw 1.8.0)
-   *  when useFast; full 7-chunk read request otherwise. Either way the
-   *  first sub=0x18 chunk with offset 0 carries the name. */
-  const requestSlotName = useCallback(
-    (slot: number, useFast: boolean, timeoutMs: number): Promise<string | null> => {
-      return new Promise<string | null>((resolve) => {
-        const timer = setTimeout(() => {
-          if (inputRef.current) inputRef.current.onmidimessage = onMidiMessage;
-          resolve(null);
-        }, timeoutMs);
-        if (inputRef.current) {
-          inputRef.current.onmidimessage = (event: { data: unknown }) => {
-            const data = getBytes(event.data);
-            onMidiMessage(event);
-            if (isSysEx(data, 0x12, 0x18)) {
-              const off = data[11] | (data[12] << 8);
-              if (off === 0) {
-                clearTimeout(timer);
-                if (inputRef.current) inputRef.current.onmidimessage = onMidiMessage;
-                resolve(SysExCodec.parsePresetName(data));
-              }
-            }
-          };
-        }
-        let req: Uint8Array;
-        if (useFast) req = SysExCodec.buildNameReadRequest(slot);
-        else req = SysExCodec.buildReadRequest(slot);
-        outputRef.current!.send(req);
-      });
-    },
-    [onMidiMessage],
-  );
+  /** Read one slot's name off the pedal, or null if it won't answer. There is no
+   *  lighter request for this: the "name-only" variant this used to try first
+   *  declared twice the length it carried, so the pedal sat waiting for the
+   *  rest and every first attempt timed out. */
+  const requestSlotName = useCallback(async (slot: number): Promise<string | null> => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!inputRef.current || !outputRef.current) return null;
+      try {
+        const chunks = await readPresetChunks(
+          inputRef.current, outputRef.current, slot, NAME_READ_TIMEOUT_MS, onMidiMessage,
+        );
+        return SysExCodec.parsePresetName(chunks[0]);
+      } catch {
+        // The flag outlives the scan it stopped, so it only counts during one.
+        if (namesLoadRunningRef.current && namesLoadAbortRef.current) return null;
+      }
+    }
+    return null;
+  }, [onMidiMessage]);
 
   const loadPresetNames = useCallback(async (): Promise<void> => {
     if (!outputRef.current || !inputRef.current) return;
     if (namesLoadRunningRef.current) return; // already running
     namesLoadRunningRef.current = true;
     namesLoadAbortRef.current = false;
-    const FULL_TIMEOUT = 500; // device responds in ~20ms normally
-    const FAST_TIMEOUT = 250; // single-chunk response, fail over quickly
-    const BATCH_SIZE = 8;     // Update UI every 8 slots instead of every slot
+    const BATCH_SIZE = 8; // Update UI every 8 slots instead of every slot
 
     for (let s = 0; s < 256; s++) {
       if (namesLoadAbortRef.current) break;
@@ -999,22 +990,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
         setNamesLoadProgress(s + 1);
         continue;
       }
-      let name: string | null = null;
-      if (fastNameReadRef.current !== false) {
-        name = await requestSlotName(s, true, FAST_TIMEOUT);
-        if (name !== null) {
-          fastNameReadRef.current = true;
-        } else if (fastNameReadRef.current === null && !namesLoadAbortRef.current) {
-          // Probe failed on first use; the firmware may not support the
-          // name-only read. Retry this slot with a full read; if THAT works
-          // the fast path is dead for this connection, not the device.
-          const fallback = await requestSlotName(s, false, FULL_TIMEOUT);
-          if (fallback !== null) fastNameReadRef.current = false;
-          name = fallback;
-        }
-      } else {
-        name = await requestSlotName(s, false, FULL_TIMEOUT);
-      }
+      const name = await requestSlotName(s);
       if (namesLoadAbortRef.current) break;
       presetNamesRef.current[s] = name;
       // Batch UI updates: only re-render every BATCH_SIZE slots or on the last slot
@@ -1022,14 +998,14 @@ export function useMidiDevice(): UseMidiDeviceReturn {
         setPresetNames([...presetNamesRef.current]);
       }
       setNamesLoadProgress(s + 1);
+      await wait(READ_GAP_MS);
     }
     // Final flush in case we stopped mid-batch
     setPresetNames([...presetNamesRef.current]);
-    if (inputRef.current) inputRef.current.onmidimessage = onMidiMessage;
     namesLoadRunningRef.current = false;
     // Warm the cache with whatever this pass filled in.
     persistNames();
-  }, [onMidiMessage, requestSlotName, persistNames]);
+  }, [requestSlotName, persistNames]);
 
   // Force-read every slot and correct any that drifted from the cache-seeded
   // values. Runs silently in the background after a cache hit; the Patch
@@ -1043,25 +1019,11 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     namesLoadRunningRef.current = true;
     namesLoadAbortRef.current = false;
     setNamesSyncing(true);
-    const FULL_TIMEOUT = 500;
-    const FAST_TIMEOUT = 250;
     let changed = false;
 
     for (let s = 0; s < 256; s++) {
       if (namesLoadAbortRef.current) break;
-      let name: string | null = null;
-      if (fastNameReadRef.current !== false) {
-        name = await requestSlotName(s, true, FAST_TIMEOUT);
-        if (name !== null) {
-          fastNameReadRef.current = true;
-        } else if (fastNameReadRef.current === null && !namesLoadAbortRef.current) {
-          const fallback = await requestSlotName(s, false, FULL_TIMEOUT);
-          if (fallback !== null) fastNameReadRef.current = false;
-          name = fallback;
-        }
-      } else {
-        name = await requestSlotName(s, false, FULL_TIMEOUT);
-      }
+      const name = await requestSlotName(s);
       if (namesLoadAbortRef.current) break;
       // A null read is a transient miss (timeout), so keep the cached value rather
       // than blanking a slot we already have a good name for.
@@ -1070,12 +1032,12 @@ export function useMidiDevice(): UseMidiDeviceReturn {
         changed = true;
         setPresetNames([...presetNamesRef.current]);
       }
+      await wait(READ_GAP_MS);
     }
-    if (inputRef.current) inputRef.current.onmidimessage = onMidiMessage;
     namesLoadRunningRef.current = false;
     setNamesSyncing(false);
     if (changed) persistNames();
-  }, [onMidiMessage, requestSlotName, persistNames]);
+  }, [requestSlotName, persistNames]);
 
   const refreshNames = useCallback(async (): Promise<void> => {
     await pauseNameLoading();
