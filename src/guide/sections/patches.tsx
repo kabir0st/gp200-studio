@@ -72,6 +72,14 @@ export function PatchesBody() {
         step by step.
       </p>
 
+      <H2>Match loudness</H2>
+      <p>
+        <strong>MATCH LOUDNESS</strong> sets the volumes of the selected patches
+        so they sound about equally loud. The{' '}
+        <A href="/guide/match-loudness">Match loudness</A> page explains it step
+        by step.
+      </p>
+
       <H2>Copy, paste and swap</H2>
       <p>
         <strong>COPY</strong> reads the selected patch into the app's own
