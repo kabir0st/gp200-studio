@@ -52,7 +52,7 @@ describe('readSnapToneSlots', () => {
     expect(slots).toHaveLength(10);
     expect(slots.map((s) => s.slot)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     expect(slots[2]).toEqual({ slot: 2, name: 'Plexi', filled: true });
-    expect(slots[0]).toEqual({ slot: 0, name: 'SnapTone', filled: false });
+    expect(slots[0]).toEqual({ slot: 0, name: '', filled: false });
     expect(device.current.userIrNames).toHaveLength(30);
     expect(device.current.userIrNames[22]).toBe('Plexi');
     expect(pedal.snapToneNameQueries.length).toBe(10);

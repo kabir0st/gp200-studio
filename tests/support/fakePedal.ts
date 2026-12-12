@@ -171,7 +171,7 @@ export class FakePedal {
   readonly irSamples: Int32Array[] = Array.from({ length: IR_SLOTS }, () => new Int32Array(IR_SAMPLES));
   /** The 10 SnapTone slots: name, flag (1 = never loaded) and the data sum of the slot. */
   readonly snapToneSlots: { name: string; flag: number; sum: number }[] = Array.from(
-    { length: SNAPTONE_SLOTS }, () => ({ name: 'SnapTone', flag: 1, sum: 0 }),
+    { length: SNAPTONE_SLOTS }, () => ({ name: '', flag: 1, sum: 0 }),
   );
   /** The data sum each User IR slot reports (set by an upload; presettable in tests). */
   readonly irSums: number[] = Array.from({ length: IR_SLOTS }, () => 0);
