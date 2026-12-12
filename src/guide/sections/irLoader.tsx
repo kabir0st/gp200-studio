@@ -79,7 +79,28 @@ export function IrLoaderBody() {
           <strong>Soft fade-out when the end is cut off</strong>: on by default.
           Only matters when the file is longer than the pedal keeps.
         </li>
+        <li>
+          <strong>Make it louder</strong>: off by default, so nothing changes
+          unless you choose it. It raises the whole IR by the number of dB shown
+          next to it, just enough that its highest peak fits without clipping. It
+          only ever raises an IR, and the shape of the sound stays the same. When
+          a file is clearly quiet, a note above the option points this out.
+        </li>
       </List>
+
+      <H2>Loaded IRs can sound quieter than the built-in cabs</H2>
+      <p>
+        The pedal plays a User IR about 17.5 dB below the level of the file.
+        In our measurements on the pedal, a full-scale IR was about 6 dB quieter
+        than the built-in UK G12 cab with both cabs at the same Volume. Turning
+        the cab Volume from 50 up to 100 adds about 6 dB, which brings the IR
+        level with the G12 at Volume 50. A quiet IR is quieter still.{' '}
+        <strong>Make it louder</strong> helps with that, and the cab&apos;s own
+        Volume knob can do the rest. In our measurement, making a quiet IR 20 dB
+        louder raised the pedal&apos;s output by 20 dB.
+        &quot;Hear it&quot; always plays at a fixed comfortable level, so it does
+        not show this difference.
+      </p>
 
       <H2>The graphs and Hear it</H2>
       <p>

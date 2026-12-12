@@ -21,9 +21,18 @@ export interface IrOptions {
   channel: IrChannel;
   trimStart: boolean;
   fadeOnTruncate: boolean;
+  /** Raise the IR so its highest peak just fits in 24 bits. Never lowers it. Off unless the player chooses it. */
+  makeLouder: boolean;
 }
 
-export const DEFAULT_IR_OPTIONS: IrOptions = { channel: 'left', trimStart: false, fadeOnTruncate: true };
+export const DEFAULT_IR_OPTIONS: IrOptions = {
+  channel: 'left', trimStart: false, fadeOnTruncate: true, makeLouder: false,
+};
+
+/** The loudest sample a 24-bit IR can hold, as a fraction of full scale (0x7FFFFF / 0x800000). */
+export const IR_MAX_PEAK = 0x7FFFFF / 0x800000;
+/** An IR whose highest peak is below this (about -12 dBFS) is called clearly quiet. */
+export const IR_QUIET_PEAK = 0.25;
 
 export interface PreparedIr {
   /** Exactly 1024 24-bit signed ints, zero padded. */
@@ -46,8 +55,16 @@ export interface PreparedIr {
   /** Leading samples dropped by trimStart, counted at 44.1 kHz. */
   trimmedSamples: number;
   faded: boolean;
-  /** Peak of the written signal before clamping, 1 = full scale (can exceed 1). */
+  /** Peak of the written signal before clamping, 1 = full scale (can exceed 1). Includes any gain added by makeLouder. */
   peak: number;
+  /** Peak before makeLouder's gain (same as `peak` when none was added). */
+  sourcePeak: number;
+  /** dB added by makeLouder; 0 when it is off or there was no room to add any. */
+  gainDb: number;
+  /** dB makeLouder would add to this IR (0 when it is silent or already at full level). */
+  headroomDb: number;
+  /** The highest peak is below IR_QUIET_PEAK (about -12 dBFS). */
+  quiet: boolean;
   /** Something was clamped to full scale. */
   clipped: boolean;
   /** Every written sample is 0. */
@@ -125,6 +142,13 @@ export function prepareUserIr(wav: DecodedWav, options: IrOptions): PreparedIr {
     }
   }
 
+  const sourcePeak = peakOf(work.subarray(0, kept));
+  // Headroom: how far the highest peak can be raised before 0x7FFFFF. Only ever raises.
+  const gain = sourcePeak > 0 && sourcePeak < IR_MAX_PEAK ? IR_MAX_PEAK / sourcePeak : 1;
+  const headroomDb = gain > 1 ? 20 * Math.log10(gain) : 0;
+  const applied = options.makeLouder && gain > 1;
+  if (applied) for (let i = 0; i < kept; i++) work[i] *= gain;
+
   const samples = new Int32Array(USER_IR_SAMPLES);
   let clipped = false;
   let silent = true;
@@ -151,7 +175,11 @@ export function prepareUserIr(wav: DecodedWav, options: IrOptions): PreparedIr {
     padded: kept < USER_IR_SAMPLES,
     trimmedSamples,
     faded,
-    peak: peakOf(work.subarray(0, kept)),
+    peak: applied ? peakOf(work.subarray(0, kept)) : sourcePeak,
+    sourcePeak,
+    gainDb: applied ? headroomDb : 0,
+    headroomDb,
+    quiet: sourcePeak > 0 && sourcePeak < IR_QUIET_PEAK,
     clipped,
     silent,
   };
@@ -379,6 +407,9 @@ export function describeIrPlan(p: PreparedIr): string[] {
       p.faded ? ' (a short fade-out avoids a click)' : ''}.`);
   } else if (p.padded) {
     lines.push(`Shorter than the ${ms((USER_IR_SAMPLES / USER_IR_RATE) * 1000)} slot: the rest is silence.`);
+  }
+  if (p.gainDb > 0) {
+    lines.push(`Made louder by ${p.gainDb.toFixed(1)} dB so the highest peak just fits.`);
   }
   if (p.clipped) lines.push('Peaks went over full scale and were clipped.');
   return lines;
