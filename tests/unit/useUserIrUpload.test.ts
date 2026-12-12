@@ -47,6 +47,18 @@ function someIr(): Int32Array {
 }
 
 describe('readUserIrSlots', () => {
+  it('shares one read between callers that ask at the same time', async () => {
+    const { pedal, device } = await connected();
+    const before = pedal.irNameQueries.length;
+    const [a, b] = await settle(() => Promise.all([
+      device.current.readUserIrSlots(),
+      device.current.readUserIrSlots(),
+    ]));
+    expect(a).toHaveLength(20);
+    expect(b).toEqual(a);
+    expect(pedal.irNameQueries.length - before).toBe(20);
+  });
+
   it('reads all 20 slots, flagging the ones never loaded', async () => {
     const { pedal, device } = await connected();
     pedal.irSlots[3] = { name: 'Fender Twin', flag: 0 };

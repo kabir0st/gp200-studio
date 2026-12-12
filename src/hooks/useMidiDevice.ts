@@ -486,6 +486,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   const fsBusyRef = useRef(false);
   // One User IR upload or slot read at a time, likewise.
   const irBusyRef = useRef(false);
+  const irReadRef = useRef<Promise<UserIrSlotInfo[]> | null>(null);
   const fsReadRef = useRef<Promise<FsTables> | null>(null);
   // localStorage cache key for this device's slot names (deviceType + port name),
   // computed during the handshake. null until connected / storage unavailable.
@@ -1523,7 +1524,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     });
   }, []);
 
-  const readUserIrSlots = useCallback(async (): Promise<UserIrSlotInfo[]> => {
+  const readUserIrSlotsNow = useCallback(async (): Promise<UserIrSlotInfo[]> => {
     if (!inputRef.current || !outputRef.current) throw new Error('The pedal is not connected.');
     if (irBusyRef.current) throw new Error('A User IR is already being read or loaded.');
     if (fsBusyRef.current) {
@@ -1550,6 +1551,17 @@ export function useMidiDevice(): UseMidiDeviceReturn {
       irBusyRef.current = false;
     }
   }, [pauseNameLoading, readIrName, setIrNames, trackPatchWrite]);
+
+  const readUserIrSlots = useCallback((): Promise<UserIrSlotInfo[]> => {
+    // Callers that ask while a read is running (React's dev double mount, a retry
+    // click) share it instead of being refused.
+    if (irReadRef.current) return irReadRef.current;
+    const run = readUserIrSlotsNow();
+    irReadRef.current = run;
+    const clear = () => { if (irReadRef.current === run) irReadRef.current = null; };
+    run.then(clear, clear);
+    return run;
+  }, [readUserIrSlotsNow]);
 
   const uploadUserIr = useCallback(async (
     slot: number,
