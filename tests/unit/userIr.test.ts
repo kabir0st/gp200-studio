@@ -4,7 +4,7 @@ import { decodeWav, type DecodedWav } from '@/core/wavDecode';
 import {
   DEFAULT_IR_OPTIONS, USER_IR_SAMPLES, buildIrNameQuery, buildUserIrFrames, buildUserIrMessage,
   describeIrPlan, irMagnitudeResponse, irNameFromFileName, irRenderForListening, irWaveformPeaks,
-  parseIrNameReply, parseIrResult, prepareUserIr, sanitizeIrName,
+  parseIrNameReply, parseIrResult, prepareUserIr, sanitizeIrName, IR_MAX_PEAK,
 } from '@/core/userIr';
 import { makeWav } from '../support/wavBuilder';
 
@@ -14,6 +14,62 @@ function wavOf(channels: number[][], rate = 44100): DecodedWav {
     channels: channels.map((c) => Float32Array.from(c)),
   };
 }
+
+describe('prepareUserIr: make it louder', () => {
+  const quiet = () => wavOf([[0.1, -0.05, 0.02, ...new Array(100).fill(0.01)]]);
+
+  it('changes nothing unless it is chosen, but reports the headroom and calls a quiet IR quiet', () => {
+    const p = prepareUserIr(quiet(), DEFAULT_IR_OPTIONS);
+    expect(p.gainDb).toBe(0);
+    expect(p.samples[0]).toBe(Math.round(0.1 * 0x800000));
+    expect(p.peak).toBeCloseTo(0.1, 6);
+    expect(p.sourcePeak).toBeCloseTo(0.1, 6);
+    expect(p.headroomDb).toBeCloseTo(20 * Math.log10(IR_MAX_PEAK / 0.1), 6);
+    expect(p.quiet).toBe(true);
+    expect(describeIrPlan(p).join(' ')).not.toContain('louder');
+  });
+
+  it('raises the highest peak to just under full scale and reports the dB it added', () => {
+    const base = prepareUserIr(quiet(), DEFAULT_IR_OPTIONS);
+    const p = prepareUserIr(quiet(), { ...DEFAULT_IR_OPTIONS, makeLouder: true });
+    expect(p.samples[0]).toBe(0x7FFFFF);
+    expect(Math.max(...p.samples.map(Math.abs))).toBe(0x7FFFFF);
+    expect(p.clipped).toBe(false);
+    expect(p.gainDb).toBeCloseTo(p.headroomDb, 9);
+    expect(p.gainDb).toBeCloseTo(20.0, 0);
+    // the shape is the same: every sample scaled by the same factor
+    const k = p.samples[0] / base.samples[0];
+    expect(p.samples[1] / base.samples[1]).toBeCloseTo(k, 4);
+    expect(describeIrPlan(p).join(' ')).toContain(`Made louder by ${p.gainDb.toFixed(1)} dB`);
+  });
+
+  it('fits a negative peak too, and never overflows 24 bits', () => {
+    const p = prepareUserIr(wavOf([[0.01, -0.3, 0.2]]), { ...DEFAULT_IR_OPTIONS, makeLouder: true });
+    expect(p.samples[1]).toBe(-0x7FFFFF);
+    expect(p.clipped).toBe(false);
+    for (const v of p.samples) expect(v >= -0x800000 && v <= 0x7FFFFF).toBe(true);
+  });
+
+  it('never lowers an IR that is already full scale or clipping, and leaves silence alone', () => {
+    const loud = prepareUserIr(wavOf([[1.5, -2, 0.5]]), { ...DEFAULT_IR_OPTIONS, makeLouder: true });
+    expect(loud.gainDb).toBe(0);
+    expect(loud.headroomDb).toBe(0);
+    expect(loud.quiet).toBe(false);
+    expect(loud.samples[0]).toBe(0x7FFFFF);
+    const full = prepareUserIr(wavOf([[IR_MAX_PEAK, 0.5]]), { ...DEFAULT_IR_OPTIONS, makeLouder: true });
+    expect(full.gainDb).toBe(0);
+    const silent = prepareUserIr(wavOf([[0, 0, 0]]), { ...DEFAULT_IR_OPTIONS, makeLouder: true });
+    expect(silent.gainDb).toBe(0);
+    expect(silent.silent).toBe(true);
+    expect(silent.quiet).toBe(false);
+  });
+
+  it('measures the peak after the fade and resample, and an IR at 0.5 is not called quiet', () => {
+    expect(prepareUserIr(wavOf([[0.5, 0.1]]), DEFAULT_IR_OPTIONS).quiet).toBe(false);
+    const p = prepareUserIr(wavOf([[0.5, 0.1]]), { ...DEFAULT_IR_OPTIONS, makeLouder: true });
+    expect(p.gainDb).toBeCloseTo(6.02, 1);
+  });
+});
 
 describe('prepareUserIr', () => {
   it('round-trips a 24-bit 44.1 kHz file exactly', () => {

@@ -119,6 +119,53 @@ describe('UserIrDialog: file', () => {
   });
 });
 
+describe('UserIrDialog: make it louder', () => {
+  const quietFile = () => wavFile('quiet.wav', { samples: decay(1024, 0.1) });
+  const louder = () => screen.getByRole('checkbox', { name: /Make it louder/ }) as HTMLInputElement;
+
+  it('points out a quiet IR, changes nothing until chosen, then shows and applies the dB', async () => {
+    const { upload } = await mount();
+    await pick(quietFile());
+    expect(louder().checked).toBe(false);
+    const note = screen.getByText(/This IR is quiet/).closest('p')!;
+    expect(note.textContent).toMatch(/add \d+\.\d dB/);
+    const summary = screen.getByRole('region', { name: 'What will be written' });
+    expect(within(summary).queryByText(/Made louder/)).toBeNull();
+    await act(async () => { fireEvent.click(louder()); });
+    expect(louder().checked).toBe(true);
+    expect(within(summary).getByText(/Made louder by \d+\.\d dB so the highest peak just fits/)).toBeTruthy();
+    expect(screen.queryByText(/This IR is quiet/)).toBeNull();
+    await act(async () => { fireEvent.click(uploadButton()); });
+    await waitFor(() => expect(upload).toHaveBeenCalled());
+    const samples = upload.mock.calls[0][2];
+    expect(Math.max(...Array.from(samples, Math.abs))).toBe(0x7FFFFF);
+  });
+
+  it('sends the quiet IR unchanged when the option is left off', async () => {
+    const { upload } = await mount();
+    await pick(quietFile());
+    await act(async () => { fireEvent.click(uploadButton()); });
+    await waitFor(() => expect(upload).toHaveBeenCalled());
+    const peak = Math.max(...Array.from(upload.mock.calls[0][2], Math.abs));
+    expect(peak).toBeLessThan(0x800000 * 0.11);
+  });
+
+  it('shows no quiet note for a loud IR and disables the option when there is no room', async () => {
+    await mount();
+    await pick(wavFile('loud.wav', { samples: decay(1024, 1.0) }));
+    expect(screen.queryByText(/This IR is quiet/)).toBeNull();
+    expect(louder().disabled).toBe(true);
+  });
+
+  it('turns the option off again when another file is picked', async () => {
+    await mount();
+    await pick(quietFile());
+    await act(async () => { fireEvent.click(louder()); });
+    await pick(wavFile('other.wav', { samples: decay(1024, 0.1) }));
+    expect(louder().checked).toBe(false);
+  });
+});
+
 describe('UserIrDialog: slots', () => {
   it('lists 20 slots, marks empty ones and preselects the first empty', async () => {
     await mount({ slots: slotList({ 0: 'Slot A', 1: 'Marshall 4x12' }) });
