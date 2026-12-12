@@ -5,9 +5,9 @@
  *
  * THE MODEL. The chain is a Hammerstein-Wiener-like sandwich: linear stages before
  * the curve, the static curve, linear stages after it, in the hypothesis's order
- * (default biquadA, biquadB, ir1, curve, ir2). arr2 (`ir2`) must come after the
- * curve; it is the "free" filter that is solved in closed form, everything else is
- * parametrised.
+ * (default, MEASURED on the pedal: biquadA, ir1, curve, biquadB, ir2, then the fixed pedal
+ * response F). arr2 (`ir2`) must come after the curve; it is the "free" filter that is solved in
+ * closed form, everything else is parametrised. biquadB sits AFTER the curve.
  *
  * THE METHOD.
  *  1. Excitation (excitation.ts): our own deterministic ~11 s signal of pink noise,
@@ -22,11 +22,12 @@
  *  3. Small-signal response. From the quietest frames (<= -45 dBFS peak) the
  *     regularised cross-spectral division H = S_xy / (S_xx + lambda) estimates the
  *     NAM's near-linear complex response over the excited band, edges held flat.
- *  4. biquadB. If H rolls off at the low end (-3 dB point between 20 and 400 Hz and
- *     the response at 25 Hz is below that), biquadB becomes the RBJ high-pass (fc, Q
- *     in {0.5, 0.707, 1}) that best matches the roll-off in dB; otherwise identity.
- *     biquadA stays identity (it is identity in both Valeton blobs).
- *  5. arr1 (the BROAD EQ). The remaining magnitude |H| / |biquadB| is smoothed in
+ *  4. biquadA / biquadB. If H rolls off at the low end (-3 dB point 20..400 Hz) biquadA (pre-curve)
+ *     becomes the RBJ high-pass (Q in {0.5, 0.707, 1}) that matches it, tightening the bass before
+ *     the saturation. biquadB (post-curve) is a 20 Hz
+ *     Q 0.707 high-pass used as a DC / subsonic blocker; the NAM's real low-end shape is left to arr2
+ *     (see FitOptions.biquadA / biquadB).
+ *  5. arr1 (the BROAD EQ). The remaining magnitude |H| / (|biquadA| |biquadB|) is smoothed in
  *     1/3 octave bands, clamped to +-20 dB, and turned into a minimum-phase 128-tap
  *     filter through the cepstrum (only the first 24 cepstral terms are kept, so it
  *     is smooth; 128 taps cannot hold narrow detail anyway). A weight alpha in [0,1]
@@ -40,18 +41,24 @@
  *     re-fitted jointly with the curve. The cost is the weighted unexplained share of
  *     y's power, sum_k [S_yy - |S_yu|^2 / (S_uu + lambda)] / sum_k S_yy, which needs
  *     no time-domain convolution, only one FFT pair per two frames.
- *  7. arr2 = IFFT of H2, causal 1024 taps with the last 128 faded out (the energy
+ *  7. arr2 = IFFT of H2 / |F| (F's magnitude undone up to +6 dB and below 7 kHz, see
+ *     fixedResponseCorrection), causal 1024 taps with the last 128 faded out (the energy
  *     beyond the cut is reported). Everything is rounded to float32 as the blob will
  *     store it, then the real chain is run on the training signal to report the
  *     error, the output peak and any warnings.
  *
- * WHAT IT CANNOT KNOW. The curve form, stage order, scales and rate are hypotheses.
- * The error numbers describe our hypothesised model, not the pedal.
+ * LATENCY. F delays everything by 8 samples. The fit does not advance the target (arr2 is
+ * causal); the chain's output is compared with the NAM after advancing it by those 8 samples.
+ *
+ * WHAT IT CANNOT KNOW. The level calibration (inputScale/outputScale = 1) and the pedal's behaviour
+ * above ~6 kHz are unverified; the rest of the hypothesis is measured. The error numbers
+ * describe our model of the pedal, not the pedal itself.
  */
 import { SNAPTONE, type BiquadCoeffs, type SnapToneParams } from './container.ts';
 import { FFT, fftConvolve, highpassBiquad, minPhaseFromLogMag, hann } from './dsp.ts';
 import { fitExcitation, type Excitation, type FitExcitationOptions } from './excitation.ts';
-import { DEFAULT_HYPOTHESIS, runHypothesis, type CurveForm, type SnapToneHypothesis } from './hypothesis.ts';
+import { DEFAULT_HYPOTHESIS, fixedPostFir, runHypothesisAligned, type CurveForm, type SnapToneHypothesis } from './hypothesis.ts';
+import { pedalFixedMagnitude } from './pedalFixed.ts';
 import { biquadFilter, biquadResponse } from './model.ts';
 import type { NamModel } from '../nam/index.ts';
 import { namTarget, renderThrough, type FitTarget } from './target.ts';
@@ -72,6 +79,25 @@ export interface FitOptions extends FitExcitationOptions {
    * (distortion products). Costs some waveform error; matters for level and tone. Default true.
    */
   matchPower?: boolean;
+  /**
+   * How biquadB (the post-curve filter) is chosen. 'dc-block' (default): a fixed Q 0.707 2nd-order high-pass at
+   * DC_BLOCK_HZ = 20 Hz, a pure DC / subsonic blocker for what an asymmetric curve generates. Valeton's blobs use ~40 Hz,
+   * but MEASURED here (train ESR, 6 models): any corner at or above 30 Hz costs up to 13 dB (BossWN-a2: 20 Hz -14.0,
+   * 30 Hz -11.0, 40 Hz -8.1, 60 Hz -3.0, none -15.9) because the NAM keeps low-frequency energy that arr2 can then only
+   * restore with a very long response (arr2 is cut short by 1024 taps); a 20 Hz corner costs <= 2 dB, on 5 of 6
+   * models 0.1 dB. The real low-end shape of the NAM, and any corner above that, belong in arr2 (1024 taps, free
+   * shape) and, if the NAM tightens its bass before clipping, in biquadA. 'fitted': the old behaviour (detected
+   * corner up to 250 Hz, post-curve); 'identity': none.
+   */
+  biquadB?: 'dc-block' | 'fitted' | 'identity';
+  /** Corner (Hz) of the 'dc-block' high-pass (default DC_BLOCK_HZ = 20). */
+  biquadBCorner?: number;
+  /**
+   * How biquadA (the PRE-curve filter, in front of arr1) is chosen: 'identity', or 'highpass' = the RBJ high-pass that
+   * matches the NAM's detected low-end roll-off (corner 20..250 Hz): tightening the bass BEFORE the saturation is what
+   * most drive pedals do and a 128-tap arr1 cannot resolve a 100+ Hz corner at 44.1 kHz.
+   */
+  biquadA?: 'identity' | 'highpass';
   /** Reuse an already rendered training pair (same length; for tests and the quality script). */
   trained?: { excitation: Excitation; output: Float64Array };
 }
@@ -91,7 +117,10 @@ export interface FitReport {
   curve: [number, number, number, number];
   /** Share of the broad EQ placed in arr1 (0..1). */
   alpha: number;
+  /** biquadB (post-curve) high-pass, or null for identity. */
   highpass: { fc: number; q: number } | null;
+  /** biquadA (pre-curve) high-pass, or null for identity. */
+  highpassA: { fc: number; q: number } | null;
   /** Error-to-signal ratio in dB of the finished chain on the training signal (no gain correction), all levels pooled, and per level. */
   trainEsrDb: number;
   trainEsrByLevel: FitLevelError[];
@@ -276,6 +305,9 @@ interface HighpassFit {
   coeffs: BiquadCoeffs;
 }
 
+/** Corner of biquadB's default DC-blocking high-pass (Hz). */
+const DC_BLOCK_HZ = 20;
+
 const IDENTITY_BIQUAD: BiquadCoeffs = { b0: 1, b1: 0, b2: 0, a1: 0, a2: 0 };
 
 /** Pick biquadB: the RBJ high-pass that best matches the response's low-end roll-off, or null when there is none. */
@@ -418,9 +450,20 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
 
   // ---- biquadB
   const hasB = h.order.includes('biquadB');
-  const hp = hasB ? designHighpass(small.mag, n, fs) : null;
+  const bMode = opts.biquadB ?? 'dc-block';
+  const aMode = opts.biquadA ?? 'highpass';
+  const detected = designHighpass(small.mag, n, fs);
+  let hp: HighpassFit | null = null; // biquadB
+  if (hasB && bMode !== 'identity') {
+    hp = detected;
+    if (bMode === 'dc-block') {
+      const fc = opts.biquadBCorner ?? DC_BLOCK_HZ;
+      hp = { fc, q: Math.SQRT1_2, coeffs: highpassBiquad(fc, Math.SQRT1_2, fs) };
+    }
+  }
+  const hpA: HighpassFit | null = h.order.includes('biquadA') && aMode === 'highpass' ? detected : null;
   const biquadB = hp ? frBiquad(hp.coeffs) : IDENTITY_BIQUAD;
-  const biquadA = IDENTITY_BIQUAD;
+  const biquadA = hpA ? frBiquad(hpA.coeffs) : IDENTITY_BIQUAD;
 
   // ---- broad EQ target (log magnitude on the n/2+1 bins) with the high-pass divided out
   const binHz = fs / n;
@@ -429,7 +472,9 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
   for (let k = 0; k < half; k++) {
     const f = Math.max(k, 1) * binHz;
     let m = small.mag[k];
-    if (hp) { const [re, im] = biquadResponse(biquadB, Math.max(f, 25), fs); m /= Math.max(Math.hypot(re, im), 1e-3); }
+    for (const [on, q] of [[hp, biquadB], [hpA, biquadA]] as const) {
+      if (on) { const [re, im] = biquadResponse(q, Math.max(f, 25), fs); m /= Math.max(Math.hypot(re, im), 1e-3); }
+    }
     logM[k] = Math.log(Math.max(m, 1e-12));
     if (f >= 100 && f <= 5000) mid.push(logM[k]);
   }
@@ -540,9 +585,10 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
   const lam = (lambdaRel * mean) / half;
   const fre = new Float64Array(n), fim = new Float64Array(n);
   const boost = opts.matchPower === false ? null : powerMatchBoost(frames.syy, suu, sre, sim);
+  const fixedCorr = fixedResponseCorrection(h, n);
   for (let k = 0; k < half; k++) {
     const d = suu[k] + lam + 1e-300;
-    const b = boost ? boost[k] : 1;
+    const b = (boost ? boost[k] : 1) * fixedCorr[k];
     fre[k] = (b * sre[k]) / d;
     fim[k] = (b * sim[k]) / d; // S_yu = sum Y conj(U): H = S_yu / S_uu
     if (k > 0 && k < n / 2) { fre[n - k] = fre[k]; fim[n - k] = -fim[k]; }
@@ -565,7 +611,7 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
 
   // ---- verify with the real chain
   progress(0.93, 'checking');
-  const check = runHypothesis(params, h, exc.samples);
+  const check = runHypothesisAligned(params, h, exc.samples); // F's fixed latency taken out
   const warnings: string[] = [];
   const { esrByLevel, esrAll } = esrReport(exc, check, ys, h.outputScale);
   let maxOut = 0, maxTarget = 0;
@@ -582,8 +628,8 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
       if (at) warnings.push(`curve parameter ${sp.name} ended at its ${at} limit (${theta[i].toPrecision(3)})`);
     });
   }
-  const q = biquadPoleRadius(biquadB);
-  if (q >= 1) warnings.push('biquadB is not stable');
+  if (biquadPoleRadius(biquadB) >= 1) warnings.push('biquadB is not stable');
+  if (biquadPoleRadius(biquadA) >= 1) warnings.push('biquadA is not stable');
 
   progress(1, 'done');
   return {
@@ -596,6 +642,7 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
       curve: curveNumbers,
       alpha,
       highpass: hp ? { fc: hp.fc, q: hp.q } : null,
+      highpassA: hpA ? { fc: hpA.fc, q: hpA.q } : null,
       trainEsrDb: esrAll,
       trainEsrByLevel: esrByLevel,
       arr2TruncationDb: truncDb,
@@ -606,6 +653,29 @@ export function fitSnapToneToTarget(target: FitTarget, hypothesis: SnapToneHypot
       timingMs: { render: tRender, fit: now() - t0 - tRender, total: now() - t0 },
     },
   };
+}
+
+/**
+ * Per-bin factor that undoes the pedal's fixed response F (pedalFixed.ts) in arr2: H2 = H2_eff / |F|, where H2_eff is
+ * what the Wiener solution says the post-curve path must do in total. Only F's MAGNITUDE is divided out; its 8-sample
+ * delay stays (it cannot be undone by a causal filter), which is why training and quality compare the NAM against the
+ * chain output advanced by 8 samples (runHypothesisAligned) instead of advancing the target (that would ask arr2 for a
+ * non-causal response). The boost is capped at +6 dB, and it is not applied above 7 kHz (F is only approximate there:
+ * the pedal's gain fluctuates by +-2 dB from run to run), with a cosine fade from full correction at 6 kHz.
+ */
+function fixedResponseCorrection(h: SnapToneHypothesis, n: number): Float64Array {
+  const half = n / 2 + 1;
+  const out = new Float64Array(half).fill(1);
+  const f = fixedPostFir(h);
+  if (!f) return out;
+  for (let k = 0; k < half; k++) {
+    const hz = (k * h.sampleRate) / n;
+    if (hz >= 7000) continue;
+    const boost = Math.min(2, 1 / Math.max(pedalFixedMagnitude(f, hz, h.sampleRate), 1e-3));
+    const fade = hz <= 6000 ? 1 : 0.5 + 0.5 * Math.cos((Math.PI * (hz - 6000)) / 1000);
+    out[k] = 1 + (boost - 1) * fade;
+  }
+  return out;
 }
 
 /** Per-bin factor 1/sqrt(coherence), coherence smoothed over 1/3 octave, capped at +12 dB. */

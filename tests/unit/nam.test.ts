@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
 vi.setConfig({ testTimeout: 90000 })
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import {
   parseNam,
   renderNam,
@@ -12,7 +12,15 @@ import {
 } from '@/core/nam';
 
 const FIX = 'tests/fixtures/nam/';
-const text = (name: string) => readFileSync(FIX + name, 'utf8');
+const text = (name: string) => {
+  // 'nano_a2.nam' is not a file: it is the 3-channel first submodel of the NAM core A2 example, as a bare A2 model.
+  if (name === 'nano_a2.nam') {
+    const outer = JSON.parse(readFileSync(FIX + 'nam_core_a2.nam', 'utf8'));
+    const inner = outer.config.submodels[0].model;
+    return JSON.stringify({ ...inner, sample_rate: inner.sample_rate ?? outer.sample_rate });
+  }
+  return readFileSync(FIX + name, 'utf8');
+};
 const json = (name: string) => JSON.parse(text(name));
 const f32 = (name: string) => {
   const b = readFileSync(FIX + name);
@@ -67,9 +75,9 @@ describe('parseNam: files that can be rendered', () => {
     expect(info.outputLevelDbu).toBeNull();
   });
 
-  it('describes the 3-channel A2 as nano, with its name', () => {
-    const { info } = parseNam(text('tiny_a2.nam'));
-    expect(info).toMatchObject({ family: 'A2', sizeName: 'nano', name: 'Tiny test A2', loudness: -26.5, inputLevelDbu: 12.2 });
+  it('describes the 3-channel A2 as nano', () => {
+    const { info } = parseNam(text('nano_a2.nam'));
+    expect(info).toMatchObject({ family: 'A2', sizeName: 'nano', usable: true });
   });
 
   it('takes the sample rate from the file when it has one', () => {
@@ -203,7 +211,6 @@ describe('renderNam: A2 against NeuralAmpModelerCore reference output', () => {
   // then 1024-frame blocks, on the same noise. 3003 frames end in a partial block.
   it.each([
     ['A2 standard (8 channels)', 'nam_core_a2.nam', 'nam_core_a2.lcg3003.f32'],
-    ['A2 nano (3 channels)', 'tiny_a2.nam', 'tiny_a2.lcg3003.f32'],
   ])('is bit-exact: %s', (_, nam, ref) => {
     const y = renderNam(parseNam(text(nam)), noise(3003));
     const expected = f32(ref);
@@ -237,7 +244,7 @@ describe('renderNam: A2 against NeuralAmpModelerCore reference output', () => {
   });
 
   it('starts again from the zero-input state after reset()', () => {
-    const model = parseNam(text('tiny_a2.nam'));
+    const model = parseNam(text('nano_a2.nam'));
     const r = createRenderer(model);
     const x = noise(1500);
     const a = new Float32Array(1500);
@@ -267,6 +274,18 @@ function referenceA1(nam: any, x: Float32Array, activation: (v: number) => numbe
   let prevHead: Float64Array[] | null = null;
   for (const la of nam.config.layers) {
     const C: number = la.channels;
+    // NAM core's reading of the layer array: 0.7.x keys (head object, kernel_sizes) or the 0.5.x ones
+    const headSize: number = la.head ? la.head.out_channels : la.head_size;
+    const headBias: boolean = la.head ? la.head.bias : la.head_bias;
+    if (la.head) {
+      expect(la.head.kernel_size).toBe(1);
+      expect(la.kernel_sizes.every((k: number) => k === 3)).toBe(true);
+      expect(la.activation.every((a: any) => a.type === 'Tanh')).toBe(true);
+      expect(la.bottleneck ?? C).toBe(C);
+      expect(la.head1x1?.active ?? false).toBe(false);
+      expect(la.layer1x1?.active ?? true).toBe(true);
+      expect(la.gating_mode.every((g: string) => g === 'none')).toBe(true);
+    }
     const rech = take(C * la.input_size);
     let h: Float64Array[] = Array.from({ length: C }, (_, c) => {
       const o = new Float64Array(N);
@@ -308,9 +327,9 @@ function referenceA1(nam: any, x: Float32Array, activation: (v: number) => numbe
       for (let c = 0; c < C; c++) for (let t = 0; t < N; t++) headSum[c][t] += a[c][t];
       h = next;
     }
-    const hs: number = la.head_size;
+    const hs: number = headSize;
     const head = take(hs * C);
-    const hb = la.head_bias ? take(hs) : new Array(hs).fill(0);
+    const hb = headBias ? take(hs) : new Array(hs).fill(0);
     prevHead = Array.from({ length: hs }, (_, o) => {
       const out = new Float64Array(N);
       for (let t = 0; t < N; t++) {
@@ -417,5 +436,260 @@ describe('renderNam: A1 against an independent scalar reference', () => {
   it('refuses blocks larger than BLOCK', () => {
     const r = createRenderer(parseNam(text('wavenet_a1_standard.nam')));
     expect(() => r.process(new Float32Array(BLOCK + 1), new Float32Array(BLOCK + 1))).toThrow(RangeError);
+  });
+});
+
+/** Straight DFT-free spectrum: power in octave bands from a radix-2 FFT of Hann-windowed frames. */
+function octaveBandsDb(x: ArrayLike<number>, rate: number): number[] {
+  const N = 4096;
+  const power = new Float64Array(N / 2);
+  const re = new Float64Array(N);
+  const im = new Float64Array(N);
+  for (let start = 0; start + N <= x.length; start += N / 2) {
+    for (let i = 0; i < N; i++) {
+      re[i] = x[start + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+      im[i] = 0;
+    }
+    for (let i = 1, j = 0; i < N; i++) {
+      let bit = N >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) [re[i], re[j]] = [re[j], re[i]];
+    }
+    for (let len = 2; len <= N; len <<= 1) {
+      const ang = (-2 * Math.PI) / len;
+      for (let i = 0; i < N; i += len)
+        for (let k = 0; k < len / 2; k++) {
+          const wr = Math.cos(ang * k);
+          const wi = Math.sin(ang * k);
+          const ur = re[i + k];
+          const ui = im[i + k];
+          const vr = re[i + k + len / 2] * wr - im[i + k + len / 2] * wi;
+          const vi = re[i + k + len / 2] * wi + im[i + k + len / 2] * wr;
+          re[i + k] = ur + vr;
+          im[i + k] = ui + vi;
+          re[i + k + len / 2] = ur - vr;
+          im[i + k + len / 2] = ui - vi;
+        }
+    }
+    for (let i = 0; i < N / 2; i++) power[i] += re[i] * re[i] + im[i] * im[i];
+  }
+  const bands: number[] = [];
+  for (let lo = 125; lo < rate / 2 && lo < 16000; lo *= 2) {
+    let sum = 0;
+    for (let i = Math.floor((lo * N) / rate); i < Math.min(N / 2, Math.floor((2 * lo * N) / rate)); i++) sum += power[i];
+    bands.push(10 * Math.log10(sum + 1e-30));
+  }
+  return bands;
+}
+
+const rms = (a: ArrayLike<number>) => Math.sqrt(Array.from(a as ArrayLike<number> & number[]).reduce((s, v) => s + v * v, 0) / a.length);
+
+/** A guitar-ish test signal: two sine partials and some noise, peaks around 0.5. */
+function guitarish(n: number, rate = 48000): Float32Array {
+  const nz = noise(n);
+  const y = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    y[i] = 0.25 * Math.sin((2 * Math.PI * 196 * i) / rate) + 0.12 * Math.sin((2 * Math.PI * 392 * i) / rate) + 0.3 * nz[i];
+  }
+  return y;
+}
+
+/**
+ * The 0.7.0 trainer layout: a SlimmableContainer whose submodels are two-array Tanh WaveNets
+ * (16/8 channels for the largest) with per-layer-array activation / kernel / gating lists and
+ * head objects. Built here from the A1 standard fixture's weights so the container is exercised
+ * without any outside file; the result must equal that model rendered as plain A1.
+ */
+function v7Wavenet(a1: any, extra: (la: any, i: number) => void = () => {}) {
+  return {
+    version: '0.7.0',
+    architecture: 'WaveNet',
+    config: {
+      layers: a1.config.layers.map((la: any, i: number) => {
+        const n = la.dilations.length;
+        const out: any = {
+          input_size: la.input_size,
+          condition_size: la.condition_size,
+          head: { out_channels: la.head_size, kernel_size: 1, bias: la.head_bias },
+          channels: la.channels,
+          kernel_sizes: la.dilations.map(() => 3),
+          dilations: la.dilations,
+          activation: la.dilations.map(() => ({ type: 'Tanh' })),
+          bottleneck: la.channels,
+          head1x1: { active: false, out_channels: 1, groups: 1 },
+          layer1x1: { active: true, groups: 1 },
+          groups_input: 1,
+          groups_input_mixin: 1,
+          gating_mode: Array(n).fill('none'),
+          secondary_activation: Array(n).fill(null),
+          slimmable: null,
+        };
+        for (const k of ['conv_pre_film', 'conv_post_film', 'input_mixin_pre_film', 'input_mixin_post_film', 'activation_pre_film', 'activation_post_film', 'layer1x1_post_film', 'head1x1_post_film'])
+          out[k] = { active: false, shift: true, groups: 1 };
+        extra(out, i);
+        return out;
+      }),
+      head: null,
+      head_scale: a1.config.head_scale,
+    },
+    weights: a1.weights,
+    sample_rate: 48000,
+  };
+}
+
+describe('renderNam: 0.7.0 trainer WaveNets in a container (two layer arrays, Tanh)', () => {
+  const a1 = json('wavenet_a1_standard.nam');
+  const x = noise(2500);
+  const container = (largest: unknown) => ({
+    version: '0.7.0',
+    architecture: 'SlimmableContainer',
+    config: {
+      submodels: [
+        { max_value: 0.5, model: { ...v7Wavenet(a1), weights: a1.weights.slice(0, 5) } },
+        { max_value: 1.0, model: largest },
+      ],
+    },
+    weights: [],
+    sample_rate: 48000,
+  });
+
+  it('is described as an A2 container holding a WaveNet 16/8 and renders its last submodel', () => {
+    const model = parseNam(JSON.stringify(container(v7Wavenet(a1))));
+    expect(model.info).toMatchObject({ usable: true, family: 'A1', sizeName: 'standard', architecture: 'SlimmableContainer', sampleRate: 48000, version: '0.7.0' });
+    expect(model.info.reason).toMatch(/A2 container.*WaveNet 16\/8/);
+    const ref = referenceA1(v7Wavenet(a1), x, fastTanh);
+    const y = renderNam(model, x);
+    const err = maxAbsDiff(y, ref);
+    console.info(`0.7.0 container, 16/8: max abs error vs double-precision reference: ${err}`);
+    expect(err).toBeLessThan(1e-5);
+    // and it is the same signal as the plain A1 model with the same weights
+    expect(maxAbsDiff(y, renderNam(parseNam(text('wavenet_a1_standard.nam')), x))).toBeLessThan(1e-6);
+  });
+
+  it('reads a bare 0.7.0 two-array WaveNet too, and takes the rate from the submodel when the container has none', () => {
+    const bare = parseNam(JSON.stringify(v7Wavenet(a1)));
+    expect(bare.info).toMatchObject({ usable: true, family: 'A1', sizeName: 'standard' });
+    const c = container({ ...v7Wavenet(a1), sample_rate: 44100 }) as any;
+    delete c.sample_rate;
+    expect(parseNam(JSON.stringify(c)).info).toMatchObject({ usable: true, sampleRate: 44100, sampleRateInFile: true });
+  });
+
+  it('keeps refusing a one-array LeakyReLU container that is not an A2 size, with its own reason', () => {
+    const j = json('nam_core_a2.nam');
+    j.config.submodels[1].model.config.layers[0].channels = 16;
+    expect(parseNam(JSON.stringify(j)).info.reason).toMatch(/16 channels/);
+  });
+
+  const refused: [string, (la: any, i: number) => void, RegExp][] = [
+    ['gated layers', (la) => (la.gating_mode = la.gating_mode.map(() => 'gated')), /gated/],
+    ['blended layers', (la) => (la.gating_mode = la.gating_mode.map(() => 'blended')), /gated/],
+    ['a secondary activation', (la) => (la.secondary_activation = la.secondary_activation.map(() => ({ type: 'Sigmoid' }))), /gated/],
+    ['FiLM', (la) => (la.conv_post_film = { active: true, shift: true, groups: 1 }), /FiLM/],
+    ['an active head1x1', (la) => (la.head1x1 = { active: true, out_channels: 2, groups: 1 }), /head1x1/],
+    ['an inactive layer1x1', (la) => (la.layer1x1 = { active: false, groups: 1 }), /layer1x1/],
+    ['a grouped layer1x1', (la) => (la.layer1x1 = { active: true, groups: 2 }), /layer1x1/],
+    ['grouped convolutions', (la) => (la.groups_input = 2), /grouped/],
+    ['a bottleneck', (la) => (la.bottleneck = la.channels / 2), /bottleneck/],
+    ['an unknown activation', (la) => (la.activation = la.activation.map(() => ({ type: 'SiLU' }))), /SiLU/],
+    ['LeakyReLU', (la) => (la.activation = la.activation.map(() => ({ type: 'LeakyReLU', negative_slope: 0.01 }))), /LeakyReLU/],
+    ['a long head kernel', (la) => (la.head.kernel_size = 2), /head kernel/],
+    ['kernel size 5', (la) => (la.kernel_sizes = la.kernel_sizes.map(() => 5)), /kernel size 5/],
+    ['mixed activations', (la, i) => (la.activation = la.activation.map((a: any, j: number) => (j === 1 && i === 0 ? { type: 'ReLU' } : a))), /different activation/],
+    ['a slimmable layer', (la) => (la.slimmable = { method: 'slice_channels_uniform' }), /slimmable/],
+  ];
+  it.each(refused)('refuses %s with a precise reason, inside a container', (_, mutate, reason) => {
+    const m = parseNam(JSON.stringify(container(v7Wavenet(a1, (la, i) => (i === 0 ? mutate(la, i) : undefined)))));
+    expect(m.info.usable).toBe(false);
+    expect(m.info.reason).toMatch(reason);
+    expect(() => renderNam(m, new Float32Array(10))).toThrow(NamUnsupportedError);
+  });
+
+  it('refuses a post-stack head, extra input channels, and containers of other models', () => {
+    const withHead = v7Wavenet(a1) as any;
+    withHead.config.head = { channels: 2, out_channels: 1, kernel_sizes: [1], activation: { type: 'Tanh' } };
+    expect(parseNam(JSON.stringify(container(withHead))).info.reason).toMatch(/post-stack head/);
+    const stereo = v7Wavenet(a1) as any;
+    stereo.config.in_channels = 2;
+    expect(parseNam(JSON.stringify(container(stereo))).info.reason).toMatch(/input channel/);
+    const lstm = { version: '0.7.0', architecture: 'LSTM', config: {}, weights: [1], sample_rate: 48000 };
+    const info = parseNam(JSON.stringify(container(lstm))).info;
+    expect(info.usable).toBe(false);
+    expect(info.reason).toMatch(/LSTM/);
+  });
+
+  it('only looks at the last submodel: a broken small one is not rendered, but unsorted ones are refused', () => {
+    const m = parseNam(JSON.stringify(container(v7Wavenet(a1))));
+    expect(m.info.usable).toBe(true);
+    const c = container(v7Wavenet(a1)) as any;
+    c.config.submodels[1].max_value = 0.25;
+    expect(parseNam(JSON.stringify(c)).info.reason).toMatch(/sorted/);
+    c.config.submodels[1].max_value = 0.75;
+    c.config.submodels.reverse();
+    expect(parseNam(JSON.stringify(c)).info.usable).toBe(false);
+  });
+});
+
+/**
+ * Real files from the NAM trainer (tcbtcb, MIT, kept outside the repo): the same capture as an old-layout
+ * "-a1" file and as a "-a2" 0.7.0 container. Skipped when the folder is not there.
+ */
+const TCB = '/tmp/claude-1000/s/326476497597/scratchpad/nam-candidates/tcbtcb/';
+const tcb = (n: string) => readFileSync(TCB + n, 'utf8');
+describe.skipIf(!existsSync(TCB + 'ird-clean-center-full-bal-a2.nam'))('renderNam: tcbtcb trainer files, -a2 (0.7.0 container) against -a1', () => {
+  const names = ['ird-clean-center-full-bal', 'dover-dist-bal', 'superat-od1-bal', 'masmalo-fuzz-bal'];
+  const x = guitarish(48000);
+
+  it('reads the -a2 container as WaveNet 16/8 and the -a1 file as a plain standard WaveNet', () => {
+    const a2 = parseNam(tcb(`${names[0]}-a2.nam`));
+    expect(a2.info).toMatchObject({ usable: true, family: 'A1', sizeName: 'standard', architecture: 'SlimmableContainer', version: '0.7.0' });
+    expect(a2.info.reason).toMatch(/A2 container.*WaveNet 16\/8/);
+    expect(parseNam(tcb(`${names[0]}-a1.nam`)).info).toMatchObject({ usable: true, family: 'A1', sizeName: 'standard' });
+  });
+
+  it('matches an independent double-precision reference built from the container JSON', () => {
+    const j = JSON.parse(tcb(`${names[0]}-a2.nam`));
+    const last = j.config.submodels[j.config.submodels.length - 1].model;
+    const y = renderNam(parseNam(tcb(`${names[0]}-a2.nam`)), x.subarray(0, 4000));
+    const err = maxAbsDiff(y, referenceA1(last, x.subarray(0, 4000), fastTanh));
+    console.info(`tcbtcb ${names[0]}-a2 (container, 16/8): max abs error vs double-precision reference: ${err}`);
+    expect(err).toBeLessThan(1e-5);
+  });
+
+  it.each(names)('%s: -a2 and -a1 of the same capture agree in level and spectrum', (name) => {
+    const a2 = renderNam(parseNam(tcb(`${name}-a2.nam`)), x);
+    const a1 = renderNam(parseNam(tcb(`${name}-a1.nam`)), x);
+    let e = 0;
+    let p = 0;
+    for (let i = 0; i < a1.length; i++) {
+      e += (a2[i] - a1[i]) ** 2;
+      p += a1[i] ** 2;
+    }
+    const esr = e / p;
+    const ratio = rms(a2) / rms(a1);
+    const b2 = octaveBandsDb(a2, 48000);
+    const b1 = octaveBandsDb(a1, 48000);
+    const bandDiff = Math.max(...b2.map((v, i) => Math.abs(v - b1[i])));
+    console.info(`tcbtcb ${name}: ESR(a2 vs a1) ${esr.toFixed(4)}, RMS ratio ${ratio.toFixed(3)}, max octave-band difference ${bandDiff.toFixed(2)} dB`);
+    expect(rms(a2)).toBeGreaterThan(1e-3);
+    expect(ratio).toBeGreaterThan(0.7);
+    expect(ratio).toBeLessThan(1.4);
+    expect(bandDiff).toBeLessThan(6);
+  });
+
+  it('runs faster than real time (reported, not asserted tightly)', () => {
+    const sec = 5;
+    const sig = guitarish(48000 * sec);
+    const speed = (file: string) => {
+      const model = parseNam(tcb(file));
+      renderNam(model, sig.subarray(0, 4800));
+      const t0 = performance.now();
+      renderNam(model, sig);
+      return sec / ((performance.now() - t0) / 1000);
+    };
+    const f2 = speed(`${names[0]}-a2.nam`);
+    const f1 = speed(`${names[0]}-a1.nam`);
+    console.info(`speed (realtime factor): -a2 container 16/8 ${f2.toFixed(1)}x, -a1 ${f1.toFixed(1)}x`);
+    expect(f2).toBeGreaterThan(1);
   });
 });

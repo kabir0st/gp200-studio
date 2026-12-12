@@ -5,24 +5,21 @@ nam_core_a2.nam
   sdatkinson/NeuralAmpModelerCore. MIT License, Copyright (c) 2023 Steven Atkinson.
 
 wavenet_a1_standard.nam
-  A standard A1 WaveNet test model (NAM 0.5.0 layout), credited to
-  sdatkinson/NeuralAmpModelerCore (MIT License, Copyright (c) 2023 Steven
-  Atkinson) in VLTN-Tone-Studio's NOTICE.
+  "example_models/wavenet_a1_standard.nam" of sdatkinson/NeuralAmpModelerCore
+  (byte-identical to the file in that repo, git blob f6a6df9, checked 2026-12-12).
+  MIT License, Copyright (c) 2023 Steven Atkinson.
 
-nam_core_a2.lcg3003.f32, tiny_a2.lcg3003.f32
-  Reference outputs (3003 float32 samples, little endian) rendered with
+nam_core_a2.lcg3003.f32
+  Reference output (3003 float32 samples, little endian) rendered with
   NeuralAmpModelerCore's A2 fast path (NAM/wavenet/a2_fast.cpp, commit baf1bf8),
   Reset(48000, 1024) then 1024-frame blocks, from the Park-Miller noise described
   in tests/unit/nam.test.ts.
   MIT License, Copyright (c) 2023 Steven Atkinson.
 
-tiny_a2.nam
-  A small synthetic 3-channel A2 container ("Tiny test A2") made by the
-  VLTN-Tone-Studio authors for their tests; it is part of that GPL-3.0 project,
-  not of NeuralAmpModelerCore.
-
-All files were taken from VLTN-Tone-Studio (GPL-3.0), whose gp5/NOTICE.md
-credits the NeuralAmpModelerCore files as above.
+The files were first taken from VLTN-Tone-Studio (GPL-3.0), whose gp5/NOTICE.md
+credits the NeuralAmpModelerCore files as above; nam_core_a2.nam and
+wavenet_a1_standard.nam were then compared with the NeuralAmpModelerCore repo
+itself (git blob ids 5ce1229 and f6a6df9 match).
 
 MIT License text for the NeuralAmpModelerCore files:
 Copyright (c) 2023 Steven Atkinson

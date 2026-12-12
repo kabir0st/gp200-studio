@@ -1,11 +1,11 @@
 /**
  * A parameterised SnapTone signal model for trying structure hypotheses.
  *
- * What is MEASURED (from the container, see container.ts): two five-coefficient
- * biquads, a 128-tap array, a long (up to 2048-tap) array and four curve numbers.
- * What is NOT known: the order the stages run in and what the curve numbers mean.
- * So the order is an option and the curve is an injected callback. The three curve
- * functions below are GUESSES for experiments, not the pedal's real transfer curve.
+ * Stages (container.ts): two five-coefficient biquads, a 128-tap array, a long (up to 1024-tap
+ * in practice) array and four curve numbers. MEASURED on the real pedal (2026-12-12): the order is
+ * biquadA, ir1 (arr1), curve, biquadB, ir2 (arr2), then a fixed pedal response F (pedalFixed.ts); the
+ * curve is curveExpSat. The order stays an option and the curve an injected callback so experiments
+ * and the three discarded guesses below can still be run.
  *
  * Pure float64 DSP (node can run it as TypeScript).
  */
@@ -16,21 +16,39 @@ export type StageName = 'biquadA' | 'biquadB' | 'ir1' | 'curve' | 'ir2';
 export type CurveFn = (x: number, curve: readonly number[]) => number;
 export type BiquadForm = 'df1' | 'df2';
 
-export const DEFAULT_ORDER: readonly StageName[] = ['biquadA', 'biquadB', 'ir1', 'curve', 'ir2'];
+/** MEASURED stage order of the GP-200 SnapTone (biquadA, arr1 and the curve before; biquadB, arr2 after). */
+export const DEFAULT_ORDER: readonly StageName[] = ['biquadA', 'ir1', 'curve', 'biquadB', 'ir2'];
+/** DISCARDED GUESS (Valeton-derived, contradicted by the pedal measurement): biquadA, biquadB, ir1, curve, ir2. */
+export const DISCARDED_ORDER_GUESS: readonly StageName[] = ['biquadA', 'biquadB', 'ir1', 'curve', 'ir2'];
 
-// ------------------------------------------------------------------------- curve guesses
+// ------------------------------------------------------------------ curves (3 discarded guesses + the measured one)
 
-/** GUESS 1: asymmetric tanh, curve[2]/curve[3] drive for positive/negative input, curve[0] bias; curve[1] unused. */
+/** DISCARDED GUESS 1 (the pedal's curve is curveExpSat): asymmetric tanh, curve[2]/curve[3] drive for positive/negative input, curve[0] bias; curve[1] unused. */
 export const curveAsymTanh: CurveFn = (x, c) => {
   const drive = x >= 0 ? c[2] : c[3];
   return Math.tanh(drive * x + c[0]) - Math.tanh(c[0]);
 };
 
-/** GUESS 2: soft clip with separate positive/negative scale and gain: y = c0*tanh(c2*x) for x>=0, c1*tanh(c3*x) below. */
+/** DISCARDED GUESS 2: soft clip with separate positive/negative scale and gain: y = c0*tanh(c2*x) for x>=0, c1*tanh(c3*x) below. */
 export const curveSoftClipPosNeg: CurveFn = (x, c) => (x >= 0 ? c[0] * Math.tanh(c[2] * x) : c[1] * Math.tanh(c[3] * x));
 
-/** GUESS 3: plain symmetric memoryless tanh using the mean scale and mean gain. */
+/** DISCARDED GUESS 3: plain symmetric memoryless tanh using the mean scale and mean gain. */
 export const curveSymTanh: CurveFn = (x, c) => ((c[0] + c[1]) / 2) * Math.tanh(((c[2] + c[3]) / 2) * x);
+
+/**
+ * MEASURED on a real GP-200 (2026-12-12, probe blobs, see the feature 11 report): the curve is an
+ * exponential saturator, one pair of numbers per polarity,
+ *   x >= 0:  y =  c0 * (1 - exp(-K*c2*x)) / K
+ *   x <  0:  y = -c1 * (1 - exp( K*c3*x)) / K        with K = CURVE_EXP_K,
+ * so the small-signal slope is c0*c2 (positive side) or c1*c3 (negative side), c0/c1 only scale the
+ * output and c2/c3 only scale the drive. It matches 8 probe blobs (symmetric, asymmetric, drives 1..64,
+ * input levels -50..-14 dBFS) to about 0.05 dB in gain and about 1 dB in 3rd harmonic.
+ */
+export const CURVE_EXP_K = 2.19;
+export const curveExpSat: CurveFn = (x, c) => {
+  const k = CURVE_EXP_K;
+  return x >= 0 ? (c[0] * (1 - Math.exp(-k * c[2] * x))) / k : (-c[1] * (1 - Math.exp(k * c[3] * x))) / k;
+};
 
 /** Pass-through, to measure the other stages alone. */
 export const curveIdentity: CurveFn = (x) => x;
@@ -108,7 +126,7 @@ export function fir(h: ArrayLike<number>, x: ArrayLike<number>): Float64Array {
 // ----------------------------------------------------------------------------- model
 
 export interface ProcessOptions {
-  /** Stage order; stages left out are skipped. Default biquadA, biquadB, ir1, curve, ir2. */
+  /** Stage order; stages left out are skipped. Default: the measured order (DEFAULT_ORDER). */
   order?: readonly StageName[];
   /** Curve function; default curveIdentity (an unknown curve must be chosen explicitly). */
   curve?: CurveFn;

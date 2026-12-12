@@ -105,6 +105,10 @@ function readLayerSpec(i: number, la: unknown): LayerArraySpec {
     for (const k of FILM_KEYS) if (isObject(la[k]) && la[k].active) throw bad('uses FiLM');
     if (isObject(la.head1x1) && la.head1x1.active) throw bad('uses head1x1');
     if (la.slimmable != null) throw bad('is slimmable');
+    // layer1x1 is on, ungrouped, when the key is absent (NAM core's default)
+    if (isObject(la.layer1x1) && (la.layer1x1.active !== true || (la.layer1x1.groups ?? 1) !== 1)) {
+      throw bad('has no plain layer1x1 convolution');
+    }
     if (la.packing != null) throw bad('is packed');
     if ((la.bottleneck ?? la.channels) !== la.channels) throw bad('has a bottleneck');
     if ((la.groups_input ?? 1) !== 1 || (la.groups_input_mixin ?? 1) !== 1) throw bad('uses grouped convolutions');
@@ -147,6 +151,7 @@ function readLayerSpec(i: number, la: unknown): LayerArraySpec {
 export function parseA1(model: Json): A1Model {
   const config = model.config;
   if (!isObject(config)) throw new NamUnsupportedError('This model has no configuration.');
+  if ((config.in_channels ?? 1) !== 1) throw new NamUnsupportedError('This model takes more than one input channel.');
   const layers = config.layers;
   if (!Array.isArray(layers) || layers.length === 0) throw new NamUnsupportedError('This model has no layer arrays.');
   if (config.head != null) throw new NamUnsupportedError('This model has a post-stack head, which is not a plain A1 model.');

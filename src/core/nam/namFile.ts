@@ -6,7 +6,7 @@
  * (GPL-3.0); the formats are those of NeuralAmpModelerCore (MIT, Copyright (c)
  * 2023 Steven Atkinson). This project is GPL-3.0-only.
  */
-import { A2_CHANNELS_SIZE_NAMES, parseA2, selectA2, type A2Model } from './a2.ts';
+import { A2_CHANNELS_SIZE_NAMES, parseA2, selectA2, selectContainerModel, type A2Model } from './a2.ts';
 import {
   NamFileError,
   NamUnsupportedError,
@@ -101,7 +101,13 @@ export function parseNam(text: string): NamModel {
   const refuse = (reason: string): NamModel => ({ info: { ...info, usable: false, reason }, family: null });
   if (info.architecture === null) return refuse("This file doesn't say what kind of model it is, so it can't be rendered here.");
   try {
-    if (info.architecture === 'SlimmableContainer' || (info.architecture === 'WaveNet' && isA2Shaped(nam))) {
+    // A container renders its last (full-size) submodel; what that is decides the renderer.
+    const container = info.architecture === 'SlimmableContainer' ? selectContainerModel(nam) : null;
+    const target: Json = container ? container.model : nam;
+    if (container && target.architecture !== 'WaveNet') {
+      return refuse(`${CANT} (a container of ${str(target.architecture) ?? 'unknown'} models). Only WaveNet models (A1 and A2) are supported.`);
+    }
+    if ((container || info.architecture === 'WaveNet') && isA2Shaped(target)) {
       const sel = selectA2(nam);
       const sizeName = A2_CHANNELS_SIZE_NAMES[sel.channels];
       if (sel.sampleRate !== null) {
@@ -116,11 +122,20 @@ export function parseNam(text: string): NamModel {
         a2,
       };
     }
-    if (info.architecture === 'WaveNet') {
-      checkCoreVersion(nam.version);
-      const a1 = parseA1(nam);
+    if (target.architecture === 'WaveNet') {
+      checkCoreVersion(target.version);
+      const a1 = parseA1(target);
+      const rate = container ? container.sampleRate : num(nam.sample_rate);
+      if (rate !== null && rate > 0) {
+        info.sampleRate = rate;
+        info.sampleRateInFile = true;
+      }
+      const shape = a1.arrays.map((a) => a.channels).join('/');
+      const what = container
+        ? `An A2 container; its largest model, a WaveNet ${shape} (${a1.size}), is rendered. It can be rendered here.`
+        : `An A1 WaveNet (${a1.size}) model; it can be rendered here.`;
       return {
-        info: { ...info, family: 'A1', sizeName: a1.size, usable: true, reason: `An A1 WaveNet (${a1.size}) model; it can be rendered here.` },
+        info: { ...info, family: 'A1', sizeName: a1.size, usable: true, reason: what },
         family: 'A1',
         a1,
       };

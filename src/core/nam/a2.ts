@@ -129,33 +129,49 @@ export interface A2Selection {
   sampleRate: number | null;
 }
 
+/** The model a SlimmableContainer renders, whatever its shape, and the rate it works at. */
+export interface ContainerChoice {
+  model: Json;
+  sampleRate: number | null;
+}
+
 /**
- * The model NAM core renders from an A2 file: its ContainerModel checks (non-empty,
+ * The model NAM core renders from a container: its ContainerModel checks (non-empty,
  * max_value strictly ascending, the last at least 1.0) and starts on its last
- * submodel; a bare WaveNet renders as is.
+ * (full-size) submodel. Nothing is said about what kind of model that is.
  */
-export function selectA2(nam: Json): A2Selection {
+export function selectContainerModel(nam: Json): ContainerChoice {
   checkCoreVersion(nam.version);
   const rateOf = (v: unknown) => (typeof v === 'number' && v > 0 ? v : null);
-  if (nam.architecture === 'WaveNet') return { model: nam, channels: checkA2Shape(nam), sampleRate: rateOf(nam.sample_rate) };
   const subs = isObject(nam.config) ? nam.config.submodels : undefined;
-  if (!Array.isArray(subs) || subs.length === 0) throw fail('This A2 file has no submodels.');
+  if (!Array.isArray(subs) || subs.length === 0) throw fail('This container file has no submodels.');
   let previous = -Infinity;
   for (const s of subs) {
     if (!isObject(s) || typeof s.max_value !== 'number' || !isObject(s.model) || !Array.isArray(s.model.weights)) {
-      throw fail("One of this A2 file's submodels can't be read.");
+      throw fail("One of this container file's submodels can't be read.");
     }
-    if (s.max_value <= previous) throw fail("This A2 file's submodels aren't sorted by max_value.");
+    if (s.max_value <= previous) throw fail("This container file's submodels aren't sorted by max_value.");
     previous = s.max_value;
-    checkCoreVersion(s.model.version, 'A2 submodel');
+    checkCoreVersion(s.model.version, 'submodel');
     const rate = s.model.sample_rate;
     if (typeof nam.sample_rate === 'number' && typeof rate === 'number' && rate !== nam.sample_rate) {
-      throw fail('This A2 file has submodels with different sample rates.');
+      throw fail('This container file has submodels with different sample rates.');
     }
   }
-  if (previous < 1) throw fail("This A2 file's last submodel has a max_value below 1.0.");
+  if (previous < 1) throw fail("This container file's last submodel has a max_value below 1.0.");
   const model = (subs[subs.length - 1] as Json).model as Json;
-  return { model, channels: checkA2Shape(model), sampleRate: rateOf(nam.sample_rate) ?? rateOf(model.sample_rate) };
+  return { model, sampleRate: rateOf(nam.sample_rate) ?? rateOf(model.sample_rate) };
+}
+
+/** The A2 model to render from an A2 file: a bare A2 WaveNet as is, or a container's last submodel. */
+export function selectA2(nam: Json): A2Selection {
+  checkCoreVersion(nam.version);
+  if (nam.architecture === 'WaveNet') {
+    const rate = typeof nam.sample_rate === 'number' && nam.sample_rate > 0 ? nam.sample_rate : null;
+    return { model: nam, channels: checkA2Shape(nam), sampleRate: rate };
+  }
+  const choice = selectContainerModel(nam);
+  return { model: choice.model, channels: checkA2Shape(choice.model), sampleRate: choice.sampleRate };
 }
 
 /** Read the selected A2 WaveNet's weights into the renderer's tap-major layout. */

@@ -23,7 +23,7 @@
 import type { SnapToneParams } from './container.ts';
 import { blackmanHarris, FFT, hann } from './dsp.ts';
 import { validationSignal, VALIDATION_LEVELS_DB, VALIDATION_TONE_HZ, type Excitation, type PieceKind } from './excitation.ts';
-import { runHypothesis, type SnapToneHypothesis } from './hypothesis.ts';
+import { runHypothesisAligned, type SnapToneHypothesis } from './hypothesis.ts';
 import { renderThrough, type FitTarget } from './target.ts';
 
 export const BAND_CENTERS_HZ: readonly number[] = Array.from({ length: 10 }, (_, i) => 31.25 * Math.pow(2, i));
@@ -231,7 +231,7 @@ export function renderValidation(target: FitTarget, h: SnapToneHypothesis, level
 export function evaluateQuality(levels: readonly ValidationLevel[], params: SnapToneParams, h: SnapToneHypothesis): QualityReport {
   const fs = h.sampleRate;
   const out: LevelQuality[] = levels.map((lv) => {
-    const got = runHypothesis(params, h, lv.excitation.samples);
+    const got = runHypothesisAligned(params, h, lv.excitation.samples); // F's fixed 8-sample latency taken out
     const segs = lv.excitation.segments.filter((s) => s.kind !== 'silence');
     const all = compareRanges(lv.reference, got, segs.map((s) => [s.start, s.end] as const), fs);
     const byKind: Partial<Record<PieceKind, Metrics>> = {};

@@ -10,14 +10,22 @@ import { FakeAudioContext, FakeAudioParam, FakeBufferSourceNode, FakeGainNode } 
 
 vi.setConfig({ testTimeout: 90000 });
 
-const fixture = (n: string): string => readFileSync(`tests/fixtures/nam/${n}`, 'utf8');
+const fixture = (n: string): string => {
+  // 'nano_a2.nam' is the 3-channel first submodel of the NAM core A2 example as a bare A2 model (fast to render).
+  if (n === 'nano_a2.nam') {
+    const outer = JSON.parse(readFileSync('tests/fixtures/nam/nam_core_a2.nam', 'utf8'));
+    const inner = outer.config.submodels[0].model;
+    return JSON.stringify({ ...inner, sample_rate: inner.sample_rate ?? outer.sample_rate });
+  }
+  return readFileSync(`tests/fixtures/nam/${n}`, 'utf8');
+};
 
 describe('describeNamFile', () => {
   it('describes a usable A2 file and says it is an approximation', () => {
-    const d = describeNamFile(fixture('tiny_a2.nam'));
+    const d = describeNamFile(fixture('nano_a2.nam'));
     expect(d.usable).toBe(true);
     expect(d.reasonIfNot).toBeNull();
-    expect(d.name).toBe('Tiny test A2');
+    expect(d.name.length).toBeGreaterThan(0);
     expect(d.architecture).toMatch(/A2/);
     expect(d.sampleRate).toBe(48000);
     expect(d.notes).toContain(APPROXIMATION_NOTE);
@@ -99,9 +107,9 @@ describe('qualitySentence', () => {
 });
 
 describe('importNam (main thread)', () => {
-  it('converts tiny_a2.nam end to end', async () => {
+  it('converts nano_a2.nam end to end', async () => {
     const stages: string[] = [];
-    const r = await importNam(fixture('tiny_a2.nam'), undefined, (s) => { if (!stages.includes(s)) stages.push(s); }, { mainThread: true });
+    const r = await importNam(fixture('nano_a2.nam'), undefined, (s) => { if (!stages.includes(s)) stages.push(s); }, { mainThread: true });
     expect(validateGp200SnapTone(r.blob)).toBeNull();
     expect(r.blob.length).toBe(0x1288);
     const { dry, nam, pedal, rate } = r.previews;
@@ -120,7 +128,7 @@ describe('importNam (main thread)', () => {
     await expect(importNam('nope', undefined, undefined, { mainThread: true })).rejects.toThrow(/NAM/);
     const ac = new AbortController();
     ac.abort();
-    await expect(importNam(fixture('tiny_a2.nam'), undefined, undefined, { mainThread: true, signal: ac.signal })).rejects.toBeInstanceOf(ImportCancelled);
+    await expect(importNam(fixture('nano_a2.nam'), undefined, undefined, { mainThread: true, signal: ac.signal })).rejects.toBeInstanceOf(ImportCancelled);
   });
 });
 
