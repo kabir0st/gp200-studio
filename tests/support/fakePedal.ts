@@ -237,7 +237,6 @@ export class FakePedal {
   /** The blob last stored in each SnapTone slot (8192 byte field). */
   readonly snapToneBlobs: Uint8Array[] = Array.from({ length: SNAPTONE_SLOTS }, () => new Uint8Array(SNAPTONE_FIELD));
   /** Slots asked for their SnapTone name, in order, answered or not. */
-  readonly snapToneNameQueries: number[] = [];
   /** Completed SnapTone uploads received, accepted or not. */
   readonly snapToneUploads: { slot: number; name: string; accepted: boolean }[] = [];
   snapToneStatus: number;

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
 vi.setConfig({ testTimeout: 90000 })
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import {
   parseNam,
   renderNam,
@@ -439,62 +439,6 @@ describe('renderNam: A1 against an independent scalar reference', () => {
   });
 });
 
-/** Straight DFT-free spectrum: power in octave bands from a radix-2 FFT of Hann-windowed frames. */
-function octaveBandsDb(x: ArrayLike<number>, rate: number): number[] {
-  const N = 4096;
-  const power = new Float64Array(N / 2);
-  const re = new Float64Array(N);
-  const im = new Float64Array(N);
-  for (let start = 0; start + N <= x.length; start += N / 2) {
-    for (let i = 0; i < N; i++) {
-      re[i] = x[start + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
-      im[i] = 0;
-    }
-    for (let i = 1, j = 0; i < N; i++) {
-      let bit = N >> 1;
-      for (; j & bit; bit >>= 1) j ^= bit;
-      j ^= bit;
-      if (i < j) [re[i], re[j]] = [re[j], re[i]];
-    }
-    for (let len = 2; len <= N; len <<= 1) {
-      const ang = (-2 * Math.PI) / len;
-      for (let i = 0; i < N; i += len)
-        for (let k = 0; k < len / 2; k++) {
-          const wr = Math.cos(ang * k);
-          const wi = Math.sin(ang * k);
-          const ur = re[i + k];
-          const ui = im[i + k];
-          const vr = re[i + k + len / 2] * wr - im[i + k + len / 2] * wi;
-          const vi = re[i + k + len / 2] * wi + im[i + k + len / 2] * wr;
-          re[i + k] = ur + vr;
-          im[i + k] = ui + vi;
-          re[i + k + len / 2] = ur - vr;
-          im[i + k + len / 2] = ui - vi;
-        }
-    }
-    for (let i = 0; i < N / 2; i++) power[i] += re[i] * re[i] + im[i] * im[i];
-  }
-  const bands: number[] = [];
-  for (let lo = 125; lo < rate / 2 && lo < 16000; lo *= 2) {
-    let sum = 0;
-    for (let i = Math.floor((lo * N) / rate); i < Math.min(N / 2, Math.floor((2 * lo * N) / rate)); i++) sum += power[i];
-    bands.push(10 * Math.log10(sum + 1e-30));
-  }
-  return bands;
-}
-
-const rms = (a: ArrayLike<number>) => Math.sqrt(Array.from(a as ArrayLike<number> & number[]).reduce((s, v) => s + v * v, 0) / a.length);
-
-/** A guitar-ish test signal: two sine partials and some noise, peaks around 0.5. */
-function guitarish(n: number, rate = 48000): Float32Array {
-  const nz = noise(n);
-  const y = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    y[i] = 0.25 * Math.sin((2 * Math.PI * 196 * i) / rate) + 0.12 * Math.sin((2 * Math.PI * 392 * i) / rate) + 0.3 * nz[i];
-  }
-  return y;
-}
-
 /**
  * The 0.7.0 trainer layout: a SlimmableContainer whose submodels are two-array Tanh WaveNets
  * (16/8 channels for the largest) with per-layer-array activation / kernel / gating lists and
@@ -627,69 +571,5 @@ describe('renderNam: 0.7.0 trainer WaveNets in a container (two layer arrays, Ta
     c.config.submodels[1].max_value = 0.75;
     c.config.submodels.reverse();
     expect(parseNam(JSON.stringify(c)).info.usable).toBe(false);
-  });
-});
-
-/**
- * Real files from the NAM trainer (tcbtcb, MIT, kept outside the repo): the same capture as an old-layout
- * "-a1" file and as a "-a2" 0.7.0 container. Skipped when the folder is not there.
- */
-const TCB = '/tmp/claude-1000/s/326476497597/scratchpad/nam-candidates/tcbtcb/';
-const tcb = (n: string) => readFileSync(TCB + n, 'utf8');
-describe.skipIf(!existsSync(TCB + 'ird-clean-center-full-bal-a2.nam'))('renderNam: tcbtcb trainer files, -a2 (0.7.0 container) against -a1', () => {
-  const names = ['ird-clean-center-full-bal', 'dover-dist-bal', 'superat-od1-bal', 'masmalo-fuzz-bal'];
-  const x = guitarish(48000);
-
-  it('reads the -a2 container as WaveNet 16/8 and the -a1 file as a plain standard WaveNet', () => {
-    const a2 = parseNam(tcb(`${names[0]}-a2.nam`));
-    expect(a2.info).toMatchObject({ usable: true, family: 'A1', sizeName: 'standard', architecture: 'SlimmableContainer', version: '0.7.0' });
-    expect(a2.info.reason).toMatch(/A2 container.*WaveNet 16\/8/);
-    expect(parseNam(tcb(`${names[0]}-a1.nam`)).info).toMatchObject({ usable: true, family: 'A1', sizeName: 'standard' });
-  });
-
-  it('matches an independent double-precision reference built from the container JSON', () => {
-    const j = JSON.parse(tcb(`${names[0]}-a2.nam`));
-    const last = j.config.submodels[j.config.submodels.length - 1].model;
-    const y = renderNam(parseNam(tcb(`${names[0]}-a2.nam`)), x.subarray(0, 4000));
-    const err = maxAbsDiff(y, referenceA1(last, x.subarray(0, 4000), fastTanh));
-    console.info(`tcbtcb ${names[0]}-a2 (container, 16/8): max abs error vs double-precision reference: ${err}`);
-    expect(err).toBeLessThan(1e-5);
-  });
-
-  it.each(names)('%s: -a2 and -a1 of the same capture agree in level and spectrum', (name) => {
-    const a2 = renderNam(parseNam(tcb(`${name}-a2.nam`)), x);
-    const a1 = renderNam(parseNam(tcb(`${name}-a1.nam`)), x);
-    let e = 0;
-    let p = 0;
-    for (let i = 0; i < a1.length; i++) {
-      e += (a2[i] - a1[i]) ** 2;
-      p += a1[i] ** 2;
-    }
-    const esr = e / p;
-    const ratio = rms(a2) / rms(a1);
-    const b2 = octaveBandsDb(a2, 48000);
-    const b1 = octaveBandsDb(a1, 48000);
-    const bandDiff = Math.max(...b2.map((v, i) => Math.abs(v - b1[i])));
-    console.info(`tcbtcb ${name}: ESR(a2 vs a1) ${esr.toFixed(4)}, RMS ratio ${ratio.toFixed(3)}, max octave-band difference ${bandDiff.toFixed(2)} dB`);
-    expect(rms(a2)).toBeGreaterThan(1e-3);
-    expect(ratio).toBeGreaterThan(0.7);
-    expect(ratio).toBeLessThan(1.4);
-    expect(bandDiff).toBeLessThan(6);
-  });
-
-  it('runs faster than real time (reported, not asserted tightly)', () => {
-    const sec = 5;
-    const sig = guitarish(48000 * sec);
-    const speed = (file: string) => {
-      const model = parseNam(tcb(file));
-      renderNam(model, sig.subarray(0, 4800));
-      const t0 = performance.now();
-      renderNam(model, sig);
-      return sec / ((performance.now() - t0) / 1000);
-    };
-    const f2 = speed(`${names[0]}-a2.nam`);
-    const f1 = speed(`${names[0]}-a1.nam`);
-    console.info(`speed (realtime factor): -a2 container 16/8 ${f2.toFixed(1)}x, -a1 ${f1.toFixed(1)}x`);
-    expect(f2).toBeGreaterThan(1);
   });
 });
