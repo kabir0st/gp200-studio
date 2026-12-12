@@ -181,8 +181,8 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     metaTitle: 'Managing All 256 Patches & ZIP Backup — GP200 Studio',
     metaDescription:
       'Browse, search, rename, open and export all 256 GP-200 slots, and back the whole device up to a single .zip file before you change anything.',
-    blurb: 'All 256 slots in one searchable list, with per-slot actions and a full ZIP backup.',
-    lastmod: '2026-08-17',
+    blurb: 'All 256 slots in one searchable list, with per-slot actions, drag-and-drop rearranging and a full ZIP backup.',
+    lastmod: '2026-12-12',
     faq: [
       {
         q: 'Can I back up all my GP-200 patches?',
