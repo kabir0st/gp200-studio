@@ -70,7 +70,7 @@ export interface QualityReport {
  * different" all of the looser ones; anything worse is "very different".
  *  - error-to-signal after best gain: close <= -12 dB (error under 25% of the
  *    amplitude; for a heavily clipped signal, waveform error is a harsh yardstick,
- *    which is why the other measures also have a say), noticeable <= -3 dB.
+ *    which is why the other measures also have a say), noticeable <= -6 dB (worse than that is a clearly different sound: the pedal results on high-gain captures were -3 to -5 dB).
  *  - level: close within 1.5 dB (about the smallest level change heard as such),
  *    noticeable within 4 dB.
  *  - weighted spectral difference: close <= 2.5 dB, noticeable <= 6 dB (a 3 dB
@@ -79,7 +79,7 @@ export interface QualityReport {
  */
 export const THRESHOLDS = Object.freeze({
   close: { esrBestGainDb: -12, levelDiffDb: 1.5, spectralDiffDb: 2.5, thdDiffDb: 6 },
-  noticeable: { esrBestGainDb: -3, levelDiffDb: 4, spectralDiffDb: 6, thdDiffDb: 15 },
+  noticeable: { esrBestGainDb: -6, levelDiffDb: 4, spectralDiffDb: 6, thdDiffDb: 15 },
 });
 
 export function classify(m: Pick<Metrics, 'esrBestGainDb' | 'levelDiffDb' | 'weightedSpectralDiffDb'>, thdDiffDb: number): Verdict {
