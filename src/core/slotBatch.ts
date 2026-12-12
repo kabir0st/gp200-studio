@@ -2,6 +2,7 @@
 // device is a narrow interface, so the order of things can be tested.
 
 import { PRSTEncoder } from './PRSTEncoder';
+import { clearUninitializedBytes } from './controlRecords';
 import { SysExCodec } from './SysExCodec';
 import { slotFilename, type SlotWrite } from './patchBackup';
 import type { GP200Preset } from './types';
@@ -79,10 +80,15 @@ export async function readSlots(
 
 /** Whether writing `preset` would leave the slot that `file` was read from as it
  *  is. Compares what goes over the wire, so nothing the app doesn't model can
- *  slip through. */
+ *  slip through, except the bytes the pedal fills at random. */
 export function isAlreadyStored(preset: GP200Preset, file: Uint8Array): boolean {
-  const wanted = SysExCodec.buildUploadImage(new Uint8Array(new PRSTEncoder().encode(preset)), 0);
-  const stored = SysExCodec.buildUploadImage(file, 0);
+  const comparable = (bytes: Uint8Array) => {
+    const copy = bytes.slice();
+    clearUninitializedBytes(copy);
+    return SysExCodec.buildUploadImage(copy, 0);
+  };
+  const wanted = comparable(new Uint8Array(new PRSTEncoder().encode(preset)));
+  const stored = comparable(file);
   return wanted.length === stored.length && wanted.every((byte, i) => byte === stored[i]);
 }
 

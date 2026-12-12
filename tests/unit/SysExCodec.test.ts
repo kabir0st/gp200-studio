@@ -288,13 +288,13 @@ describe.skipIf(!HAS_UPLOAD_FIXTURE)('SysExCodec: flash upload (buildUploadImage
     expect(name).toBe('Scotland Kiss');
   });
 
-  it('frames the image as 7 chunks with 183-byte strides and 7-bit offsets', () => {
+  it('frames the image as 10 chunks with 120-byte strides and 7-bit offsets', () => {
     const image = SysExCodec.buildUploadImage(fileBytes, 9);
     const chunks = SysExCodec.buildUploadChunks(image);
-    expect(chunks).toHaveLength(7);
-    expect(chunks.map((chunk) => chunk.length)).toEqual([380, 380, 380, 380, 380, 380, 186]);
+    expect(chunks).toHaveLength(10);
+    expect(chunks.map((chunk) => chunk.length)).toEqual([...Array(9).fill(254), 222]);
     const offsets = chunks.map((chunk) => chunk[12] * 128 + chunk[11]);
-    expect(offsets).toEqual([0, 183, 366, 549, 732, 915, 1098]);
+    expect(offsets).toEqual([0, 120, 240, 360, 480, 600, 720, 840, 960, 1080]);
     for (const chunk of chunks) {
       expect(Array.from(chunk.subarray(0, 10))).toEqual([
         0xF0, 0x21, 0x25, 0x7E, 0x47, 0x50, 0x2D, 0x32, 0x12, 0x20,
@@ -328,14 +328,15 @@ describe('SysExCodec: whole-patch writes (#9)', () => {
       0x01, 0x00, 0x04, 0x00, slot, 0x00, 0x00, 0x00,
     ]);
     const chunks = SysExCodec.buildUploadChunks(image);
-    expect(chunks).toHaveLength(7);
+    expect(chunks).toHaveLength(10);
     for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(256); // or Chromium on Linux splits it
       expect(chunk[8]).toBe(0x12);
       expect(chunk[9] | (chunk[10] << 7)).toBe(1184); // the whole image, in every frame
       expect(chunk.slice(1, -1).every((byte) => byte < 0x80)).toBe(true);
     }
     expect(chunks.map((chunk) => chunk[11] | (chunk[12] << 7)))
-      .toEqual([0, 183, 366, 549, 732, 915, 1098]);
+      .toEqual([0, 120, 240, 360, 480, 600, 720, 840, 960, 1080]);
     const sent = chunks.flatMap((chunk) => [...SysExCodec.nibbleDecode(chunk.slice(13, -1))]);
     expect(sent).toEqual(Array.from(image));
   });

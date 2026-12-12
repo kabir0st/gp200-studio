@@ -38,7 +38,7 @@ describe('slot file names', () => {
   });
 
   it('names a backup by local time', () => {
-    expect(backupFilename(new Date(2026, 0, 2, 3, 4))).toBe('gp200-before-2026-01-02-0304.zip');
+    expect(backupFilename(new Date(2026, 0, 2, 3, 4, 5))).toBe('gp200-before-2026-01-02-030405.zip');
   });
 });
 

@@ -299,13 +299,14 @@ describe('PatchManagerSheet: writing many slots (#10, #11)', () => {
   });
 
   it('importing one file keeps the simple overwrite prompt', async () => {
+    const file = prst('A');
     const { props } = renderSheet();
     fireEvent.click(screen.getByText('Crunch'));
-    pick('.prst', [new File([prst('A')], 'a.prst')]);
+    pick('.prst', [new File([file], 'a.prst')]);
     const prompt = await panel();
     expect(prompt).toHaveTextContent('Overwrite 1B “Crunch”');
     fireEvent.click(within(prompt).getByText('Overwrite'));
-    expect(props.onImportToSlot).toHaveBeenCalledWith(1, prst('A'));
+    expect(props.onImportToSlot).toHaveBeenCalledWith(1, file);
     expect(props.onWriteSlots).not.toHaveBeenCalled();
   });
 

@@ -38,6 +38,9 @@ export const CONTROL_RECORDS_FILE_OFFSET = 0x3B0;
 /** Device state/read dumps mirror the file layout shifted -0x28. */
 export const CONTROL_RECORDS_DUMP_OFFSET = 0x388;
 
+/** Where the CTRL records start, as a file offset. */
+const CTRL_RECORDS_FILE_OFFSET = 0x460;
+
 const TYPE_EXP = 0x000C;
 const TYPE_UNKNOWN10 = 0x0010;
 const TYPE_CTRL = 0x000F;
@@ -324,4 +327,21 @@ export function buildDefaultTail(
   tail[off] = 0xC0;
   tail[off + 1] = 0x04;
   return tail;
+}
+
+/**
+ * Zero the bytes of a `.prst` file that hold nothing but leftovers of the
+ * pedal's memory: the two windows in each CTRL record, the one after the routing
+ * order and the one after the FX loop mode. They change from one read of a patch
+ * to the next (the first window nearly always, the last byte rarely; 256 patches
+ * of a GP-200 read 10 times), so files can only be compared without them.
+ */
+export function clearUninitializedBytes(file: Uint8Array): void {
+  file[0x43] = 0;
+  file[0x9F] = 0;
+  for (let i = 0; i < CTRL_RECORD_COUNT; i++) {
+    const payload = CTRL_RECORDS_FILE_OFFSET + i * (HEADER_SIZE + CTRL_PAYLOAD_SIZE) + HEADER_SIZE;
+    file.fill(0, payload + 2, payload + 4);
+    file.fill(0, payload + 6, payload + 8);
+  }
 }

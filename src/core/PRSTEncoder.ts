@@ -51,6 +51,35 @@ const PARAMS_COUNT       = 15;
 
 const OFFSET_CHECKSUM    = 0x4C6;
 
+// Pedals hold a few values the model has no room for, factory patches included:
+// NaN in params an effect doesn't use, an FX loop at position 0, a pan out of
+// range. The decoders replace those with a stand-in. As long as a preset still
+// has the stand-in, encoding keeps the original, so that a backup puts back what
+// the pedal had.
+
+function isNonFiniteFloat(bytes: Uint8Array, offset: number): boolean {
+  // All exponent bits set: NaN or an infinity.
+  return (bytes[offset + 3] & 0x7F) === 0x7F && (bytes[offset + 2] & 0x80) !== 0;
+}
+
+function readUint32LE(bytes: Uint8Array, offset: number): number {
+  return new DataView(bytes.buffer, bytes.byteOffset + offset, 4).getUint32(0, true);
+}
+
+function readInt16LE(bytes: Uint8Array, offset: number): number {
+  return ((bytes[offset] | (bytes[offset + 1] << 8)) << 16) >> 16;
+}
+
+/** Both ends or neither: moving one makes the other one's shown position real. */
+function keepUnmodeledLoopPosition(gen: BufferGenerator, raw: Uint8Array, preset: GP200Preset) {
+  const shown = (value: number) => (value >= 1 && value <= 11 ? value : 4);
+  const send = raw[OFFSET_FX_SEND];
+  const back = raw[OFFSET_FX_RETURN];
+  if (shown(send) !== preset.fxLoopSend || shown(back) !== preset.fxLoopReturn) return;
+  gen.writeUint8(OFFSET_FX_SEND, send);
+  gen.writeUint8(OFFSET_FX_RETURN, back);
+}
+
 export class PRSTEncoder {
   encode(preset: GP200Preset): ArrayBuffer {
     GP200PresetSchema.parse(preset);
@@ -144,13 +173,16 @@ export class PRSTEncoder {
     // rawSource, because the editor owns these bytes.
     gen.writeUint8(OFFSET_FX_SEND, preset.fxLoopSend);
     gen.writeUint8(OFFSET_FX_RETURN, preset.fxLoopReturn);
+    if (rawSource) keepUnmodeledLoopPosition(gen, rawSource, preset);
 
     // Per-patch VOL/PAN/TEMPO, likewise always written (editor-owned). For a
     // rawSource preset these equal the decoded bytes unless the user edited
     // them, so a straight round-trip stays byte-exact.
     gen.writeUint16LE(OFFSET_PATCH_TEMPO, preset.patchTempo);
     gen.writeUint8(OFFSET_PATCH_VOLUME, preset.patchVolume);
-    gen.writeUint16LE(OFFSET_PATCH_PAN, preset.patchPan & 0xFFFF);
+    const rawPan = rawSource ? readInt16LE(rawSource, OFFSET_PATCH_PAN) : 0;
+    const keepPan = preset.patchPan === 0 && Math.abs(rawPan) > 50;
+    if (!keepPan) gen.writeUint16LE(OFFSET_PATCH_PAN, preset.patchPan & 0xFFFF);
     gen.writeUint16LE(OFFSET_PATCH_STYLE, preset.patchStyle);
     gen.writeUint16LE(OFFSET_FX_MODE, preset.fxLoopMode);
 
@@ -193,9 +225,13 @@ export class PRSTEncoder {
       gen.writeUint8(base + 4, slot.slotIndex);
       gen.writeUint8(base + 5, slot.enabled ? 1 : 0);
       gen.writeUint32LE(base + 8, slot.effectId);
+      // Another effect may use a param this one didn't, and mean its 0.
+      const sameEffect = rawSource && readUint32LE(rawSource, base + 8) === slot.effectId;
       for (let p = 0; p < PARAMS_COUNT && p < slot.params.length; p++) {
         const val = slot.params[p];
-        gen.writeFloat32LE(base + PARAMS_OFFSET + p * 4, Number.isFinite(val) ? val : 0);
+        const offset = base + PARAMS_OFFSET + p * 4;
+        if (val === 0 && sameEffect && isNonFiniteFloat(rawSource, offset)) continue;
+        gen.writeFloat32LE(offset, Number.isFinite(val) ? val : 0);
       }
       written.add(slot.slotIndex);
     }

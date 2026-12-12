@@ -123,9 +123,10 @@ export function planErase(slots: number[]): WritePlan {
   };
 }
 
-/** "gp200-before-2026-12-12-1104.zip", in local time. */
+/** "gp200-before-2026-12-12-110409.zip", in local time. */
 export function backupFilename(now: Date): string {
   const two = (value: number) => String(value).padStart(2, '0');
   const date = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
-  return `gp200-before-${date}-${two(now.getHours())}${two(now.getMinutes())}.zip`;
+  const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(two).join('');
+  return `gp200-before-${date}-${time}.zip`;
 }

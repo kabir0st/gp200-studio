@@ -7,7 +7,7 @@ import { describeOutcome } from '@/core/slotBatch';
 import { useMidiDevice } from '@/hooks/useMidiDevice';
 import { useSlotBatch } from '@/hooks/useSlotBatch';
 import { downloadBlob } from '@/lib/download';
-import { FakePedal, type FakePedalOptions } from '../support/fakePedal';
+import { FakePedal, withoutNoise, type FakePedalOptions } from '../support/fakePedal';
 
 vi.mock('@/lib/download', () => ({ downloadBlob: vi.fn() }));
 const downloads = vi.mocked(downloadBlob);
@@ -88,7 +88,7 @@ describe('useSlotBatch', () => {
     const { writes, rejected } = await planRestore(zipOf(0));
     expect(rejected).toEqual([]);
     await settle(() => hook.current.batch.writeSlots(writes, false));
-    expect(pedal.slots).toEqual(before);
+    expect(pedal.slots.map(withoutNoise)).toEqual(before.map(withoutNoise));
     expect(downloads).toHaveBeenCalledOnce();
   });
 

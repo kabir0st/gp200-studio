@@ -11,12 +11,16 @@ import type { GP200Preset } from '@/core/types';
  * the way it fails there: silently. The rules, and who established them:
  *  - wire[9..10] is the length of the whole message. A message that never
  *    reaches its declared length is never acted on.
+ *  - A frame over 256 bytes is as good as lost: Chromium on Linux sends it in two
+ *    pieces, and the pedal ignores the message (seen on a GP-200).
  *  - A whole-patch write names its slot in the payload's first two records
  *    (donpark2000/GP-200-Patch-Manager, verified on hardware).
  *  - A save whose u16 after the slot is zero is ignored (klynam, issue #9,
  *    verified on hardware against a capture of the official editor).
  *  - While it writes an upload to flash it hears nothing (hardware notes in
  *    useMidiDevice's pushPreset).
+ *  - Every read of a stored patch fills two unused bytes in each CTRL record
+ *    with leftovers (256 patches of a GP-200 read twice over USB).
  *  - Selecting the slot the pedal is already on does not reload it, and
  *    writing the active slot leaves the edit buffer stale.
  */
@@ -26,6 +30,8 @@ const DEVICE_CHUNK = 185;
 /** A stored read is two 8-byte records of preamble short of an upload image. */
 const DUMP_LENGTH = 1176;
 const UPLOAD_LENGTH = 1184;
+/** The first CTRL record's unused bytes in a dump; the next record's are 12 on. */
+const NOISE_OFFSET = 1086;
 
 type MidiHandler = ((event: { data: unknown }) => void) | null;
 
@@ -37,6 +43,13 @@ export function dumpOf(preset: GP200Preset, slot: number): Uint8Array {
   dump.set(file.subarray(0x30, 0x30 + DUMP_LENGTH - 8), 8);
   dump[12] = slot;
   return dump;
+}
+
+/** A dump without the bytes that are different on every read. */
+export function withoutNoise(dump: Uint8Array): Uint8Array {
+  const copy = dump.slice();
+  for (let i = 0; i < 8; i++) copy.fill(0, NOISE_OFFSET + i * 12, NOISE_OFFSET + i * 12 + 2);
+  return copy;
 }
 
 export interface FakePedalOptions {
@@ -67,6 +80,7 @@ export class FakePedal {
   private deafUntil = 0;
   private partial: { length: number; bytes: number[] } | null = null;
   private replying = false;
+  private noise = 1;
 
   constructor(options: FakePedalOptions = {}) {
     this.dropUploads = options.dropUploads ?? 0;
@@ -118,7 +132,7 @@ export class FakePedal {
   }
 
   private receive(frame: Uint8Array) {
-    if (Date.now() < this.deafUntil) return;
+    if (Date.now() < this.deafUntil || frame.length > 256) return;
     const cmd = frame[8];
     const sub = frame[9];
     // Handshake requests, answered by shape rather than content.
@@ -169,7 +183,12 @@ export class FakePedal {
       // Asked again mid-reply, the pedal drops the second request.
       if (this.replying || this.deadSlots.has(message[6])) return;
       this.replying = true;
-      this.emit(this.frames(this.slots[message[6]]), () => { this.replying = false; });
+      const reply = this.slots[message[6]].slice();
+      for (let i = 0; i < 8; i++) {
+        this.noise = (this.noise * 73 + 41) & 0xFFFF;
+        reply.set([this.noise & 0xFF, this.noise >> 8], NOISE_OFFSET + i * 12);
+      }
+      this.emit(this.frames(reply), () => { this.replying = false; });
       return;
     }
     if (type === 0x2003) {

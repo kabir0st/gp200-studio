@@ -195,7 +195,8 @@ export const SysExCodec = {
     const panSigned = rawPan > 0x7FFF ? rawPan - 0x10000 : rawPan;
     const patchPan = panSigned >= -50 && panSigned <= 50 ? panSigned : 0;
     const patchStyle = decoded.length > 21 ? decoded[20] | (decoded[21] << 8) : 0;
-    const fxLoopMode = decoded.length > 27 && (decoded[26] | (decoded[27] << 8)) === 1 ? 1 : 0;
+    // The byte after it is padding, which now and then holds leftovers.
+    const fxLoopMode = decoded.length > 26 && decoded[26] === 1 ? 1 : 0;
 
     // Note at decoded[60:100] (40 bytes, null-terminated)
     let patchNote = '';
@@ -313,12 +314,17 @@ export const SysExCodec = {
   },
 
   /**
-   * Split an upload image into wire frames of 183 bytes, as the official editor
-   * does: 7 for a 1184-byte image. The pedal writes to flash directly. A save
-   * must not follow: it would overwrite the slot with the edit buffer.
+   * Split an upload image into wire frames. The pedal writes to flash directly. A
+   * save must not follow: it would overwrite the slot with the edit buffer.
+   *
+   * The official editor puts 183 bytes in a frame, which makes it 380 bytes long.
+   * Chromium on Linux cuts every SysEx over 256 bytes in two, and then the pedal
+   * ignores the upload: the same frames worked when sent around Chromium. With
+   * 120 bytes a frame is 254 long. The pedal goes by the offset in each frame, so
+   * the size is ours to choose.
    */
   buildUploadChunks(image: Uint8Array): Uint8Array[] {
-    const CHUNK_RAW = 183;
+    const CHUNK_RAW = 120;
     const chunks: Uint8Array[] = [];
     for (let off = 0; off < image.length; off += CHUNK_RAW) {
       chunks.push(this.buildFrame(
