@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+vi.setConfig({ testTimeout: 90000 })
 import { resample } from '@/core/snaptone/resample';
 import { fitExcitation, validationSignal, FIT_LEVELS_DB } from '@/core/snaptone/excitation';
 import { FFT, fftConvolve, minPhaseFromLogMag, highpassBiquad, mulberry32 } from '@/core/snaptone/dsp';

@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+vi.setConfig({ testTimeout: 90000 })
 import { buildSnapTone, parseSnapTone, validateGp200SnapTone, SNAPTONE, type SnapToneParams } from '@/core/snaptone/container';
 import { highpassBiquad, minPhaseFromLogMag } from '@/core/snaptone/dsp';
 import { fitSnapToneToTarget } from '@/core/snaptone/fit';

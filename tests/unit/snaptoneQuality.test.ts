@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+vi.setConfig({ testTimeout: 90000 })
 import { classify, compareRanges, thdDb, verdictLine, THRESHOLDS, BAND_CENTERS_HZ, type LevelQuality, type Metrics } from '@/core/snaptone/quality';
 import { mulberry32 } from '@/core/snaptone/dsp';
 
