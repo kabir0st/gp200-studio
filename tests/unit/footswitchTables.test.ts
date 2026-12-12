@@ -108,13 +108,22 @@ describe('parseFsTables', () => {
 });
 
 describe('describeFsRecord', () => {
+  it('names the four dual-FS pairs as the pedal does', () => {
+    expect([16, 17, 18, 19].map((r) => (describeFsRecord(r) as { label: string }).label)).toEqual([
+      'FS1 + FS5',
+      'FS5 + FS6',
+      'FS6 + FS7',
+      'FS7 + FS8',
+    ]);
+  });
+
   it('maps records to switches, taps, holds and combos', () => {
     expect(describeFsRecord(0)).toEqual({ kind: 'tap', fs: 1 });
     expect(describeFsRecord(1)).toEqual({ kind: 'hold', fs: 1 });
     expect(describeFsRecord(14)).toEqual({ kind: 'tap', fs: 8 });
     expect(describeFsRecord(15)).toEqual({ kind: 'hold', fs: 8 });
     expect(describeFsRecord(16)).toEqual({ kind: 'combo', combo: 0, label: 'FS1 + FS5' });
-    expect(describeFsRecord(19)).toEqual({ kind: 'combo', combo: 3, label: 'FS4 + FS8' });
+    expect(describeFsRecord(19)).toEqual({ kind: 'combo', combo: 3, label: 'FS7 + FS8' });
   });
 });
 
