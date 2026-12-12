@@ -1,7 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { usePreset } from '@/hooks/usePreset';
 import { applyFxScenario, findFxScenario } from '@/core/fxScenarios';
-import { patchStyleName } from '@/core/patchStyles';
 import { useMidiDevice } from '@/hooks/useMidiDevice';
 import { useLooper } from '@/hooks/useLooper';
 import { useDrumMachine } from '@/hooks/useDrumMachine';
@@ -934,10 +933,11 @@ function App() {
     onFxModeChange: (mode) => setFxLoopMode(mode),
     deviceModel,
     onDeviceModelChange: setDeviceModel,
-    onStyleChange: (index) => {
-      setPatchStyle(index);
-      if (midiDevice.status === 'connected') midiDevice.sendStyleName(patchStyleName(index));
-    },
+    // Not mirrored live. What used to go out here as a "style name" frame is
+    // really a save-commit to slot 1 (record 0x2003), so picking a style could
+    // overwrite 01-B with the edit buffer. The style still travels in .prst
+    // files and whole-patch uploads.
+    onStyleChange: (index) => setPatchStyle(index),
     onNoteChange: (note) => {
       setPatchNote(note);
       if (midiDevice.status === 'connected') midiDevice.sendNote(note.slice(0, 40));

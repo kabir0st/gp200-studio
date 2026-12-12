@@ -182,7 +182,6 @@ export interface UseMidiDeviceReturn {
   sendFxLoopMove: (order: number[], send: number, ret: number, which: 'send' | 'return') => void;
   sendSlotChange: (slot: number) => void;
   sendAuthor: (author: string) => void;
-  sendStyleName: (styleName: string) => void;
   sendNote: (note: string) => void;
   sendEffectChange: (blockIndex: number, effectId: number) => void;
   sendPatchVolume: (value: number) => void;
@@ -1233,7 +1232,6 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     sendFxLoopMove: send.sendFxLoopMove,
     sendSlotChange: send.sendSlotChange,
     sendAuthor: send.sendAuthor,
-    sendStyleName: send.sendStyleName,
     sendNote: send.sendNote,
     sendPatchVolume: send.sendPatchVolume,
     sendPatchPan: send.sendPatchPan,

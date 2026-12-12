@@ -985,29 +985,6 @@ describe('SysExCodec: buildAuthorName', () => {
   });
 });
 
-describe('SysExCodec: buildStyleName', () => {
-  it('produces 62-byte SysEx with correct structure', () => {
-    const msg = SysExCodec.buildStyleName('Green Day');
-    expect(msg.length).toBe(62);
-    expect(msg[0]).toBe(0xF0);
-    expect(msg[8]).toBe(0x12);
-    expect(msg[9]).toBe(0x18);
-    expect(msg[61]).toBe(0xF7);
-  });
-
-  it('encodes style name at decoded[8]', () => {
-    const msg = SysExCodec.buildStyleName('Rock');
-    const decoded = SysExCodec.nibbleDecode(msg.slice(13, 61));
-    expect(decoded[0]).toBe(0x03); // style header
-    expect(decoded[1]).toBe(0x20);
-    expect(decoded[8]).toBe('R'.charCodeAt(0));
-    expect(decoded[9]).toBe('o'.charCodeAt(0));
-    expect(decoded[10]).toBe('c'.charCodeAt(0));
-    expect(decoded[11]).toBe('k'.charCodeAt(0));
-    expect(decoded[12]).toBe(0);
-  });
-});
-
 describe('SysExCodec: buildNote', () => {
   it('produces 126-byte SysEx with correct structure', () => {
     const msg = SysExCodec.buildNote('TestNote');
@@ -1422,5 +1399,28 @@ describe('SysExCodec: non-finite params in device dumps (#12)', () => {
     expect(preset.effects[1].params[14]).toBe(0);
     // Real values on either side are untouched.
     expect(preset.effects[1].params[0]).toBe(10);
+  });
+});
+
+describe('SysExCodec: only a save may carry the save record', () => {
+  // Record 0x2003 stores the edit buffer into the slot it names. A "style name"
+  // builder once emitted it with slot 1, which put 01-B at risk.
+  const isSaveRecord = (msg: Uint8Array) => {
+    const decoded = SysExCodec.nibbleDecode(msg.slice(13, msg.length - 1));
+    return decoded[0] === 0x03 && decoded[1] === 0x20;
+  };
+
+  it('is sent by buildSaveCommit and by no live-edit builder', () => {
+    expect(isSaveRecord(SysExCodec.buildSaveCommit('Name', 1))).toBe(true);
+    const liveEdits = [
+      SysExCodec.buildNote('Metal'),
+      SysExCodec.buildAuthorName('Metal'),
+      SysExCodec.buildPatchName('Metal'),
+      SysExCodec.buildPatchSetting(0x00, 50),
+      SysExCodec.buildParamChange(0, 0, 1, 50),
+      SysExCodec.buildToggleEffect(0, true),
+      SysExCodec.buildEffectChange(0, 1),
+    ];
+    for (const msg of liveEdits) expect(isSaveRecord(msg)).toBe(false);
   });
 });

@@ -51,7 +51,6 @@ export interface UseMidiSendReturn {
   sendFxLoopMove: (order: number[], send: number, ret: number, which: 'send' | 'return') => void;
   sendSlotChange: (slot: number) => void;
   sendAuthor: (author: string) => void;
-  sendStyleName: (styleName: string) => void;
   sendNote: (note: string) => void;
   // Patch-level sends
   sendPatchVolume: (value: number) => void;
@@ -220,14 +219,6 @@ export function useMidiSend(opts: UseMidiSendOpts): UseMidiSendReturn {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const sendStyleName = useCallback((styleName: string) => {
-    if (!outputRef.current) return;
-    const msg = SysExCodec.buildStyleName(styleName);
-    console.log(`[GP-200] style: "${styleName}"`);
-    outputRef.current.send(msg);
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const sendNote = useCallback((note: string) => {
     if (!outputRef.current) return;
     const msg = SysExCodec.buildNote(note);
@@ -390,7 +381,6 @@ export function useMidiSend(opts: UseMidiSendOpts): UseMidiSendReturn {
     sendFxLoopMove,
     sendSlotChange,
     sendAuthor,
-    sendStyleName,
     sendNote,
     sendPatchVolume,
     sendPatchPan,

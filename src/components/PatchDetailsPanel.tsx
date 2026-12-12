@@ -12,7 +12,7 @@ const NOTE_MAX = 40;
 /**
  * The two per-patch fields the pedal stores but nothing else in the app showed:
  * the style tag it sorts by and the 40-byte note. Both round-trip through the
- * .prst and, when a pedal is attached, go out live.
+ * .prst; only the note also goes out live when a pedal is attached.
  */
 export function PatchDetailsPanel({ preset, onStyleChange, onNoteChange }: PatchDetailsPanelProps) {
   const note = preset.patchNote ?? '';
