@@ -377,8 +377,8 @@ export function PatchManagerSheet({
   const closeHandler = useRef<() => void>(() => {});
   useEffect(() => {
     closeHandler.current = () => {
-      // Esc while the IR loader is open belongs to the loader, not the sheet.
-      if (writing || irDialogOpen || loudnessOpen) return;
+      // Esc while a dialog is open on top belongs to that dialog, not the sheet.
+      if (writing || irDialogOpen || namDialogOpen || loudnessOpen) return;
       if (stage) {
         setStage(false);
       } else if (askDiscard) {

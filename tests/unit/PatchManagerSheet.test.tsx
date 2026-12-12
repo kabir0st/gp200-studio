@@ -243,6 +243,19 @@ describe('PatchManagerSheet', () => {
     expect(screen.queryByRole('button', { name: /Load IR from WAV/ })).toBeNull();
   });
 
+  it.each([
+    ['IR loader', /Load IR from WAV/, 'Choose WAV file'],
+    ['NAM importer', /Import NAM/, 'Choose NAM file'],
+  ])('Escape in the %s closes only that dialog', async (_what, opener, inside) => {
+    const { props } = renderSheet({ userIrNames: ['A', 'B'], onUploadSnapTone: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: opener }));
+    expect(screen.getByRole('button', { name: inside })).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('button', { name: inside })).toBeNull());
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: opener })).toBeTruthy();
+  });
+
   it('still shows the Load IR button next to the lists toggle', () => {
     renderSheet({ userIrNames: ['A'] });
     expect(screen.getByRole('button', { name: /Load IR from WAV/ })).toBeTruthy();
