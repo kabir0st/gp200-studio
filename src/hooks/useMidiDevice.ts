@@ -1,5 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { SysExCodec, type DeviceStateDump } from '@/core/SysExCodec';
+import { parseGlobalEqFrame } from '@/core/globalEq';
+import { useGlobalEq, type UseGlobalEqReturn } from '@/hooks/useGlobalEq';
 import { decodeControlChange } from '@/core/midiControlMap';
 import {
   isAssignmentDumpEnabled,
@@ -244,6 +246,8 @@ export interface UseMidiDeviceReturn {
    *  floats, drum style-group names, raw TLV records). Null until the
    *  handshake completes; see DeviceStateDump for per-field caveats. */
   deviceState: DeviceStateDump | null;
+  /** The pedal's Global EQ: read, edit, confirm by read-back. */
+  globalEq: UseGlobalEqReturn;
 
   connect: () => Promise<void>;
   disconnect: () => void;
@@ -492,6 +496,8 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   const fsBusyRef = useRef(false);
   // One User IR upload or slot read at a time, likewise.
   const irBusyRef = useRef(false);
+  // Set by useGlobalEq: gets each Global EQ float frame the pedal sends.
+  const globalEqFrameRef = useRef<((index: number, value: number) => void) | null>(null);
   const irReadRef = useRef<Promise<UserIrSlotInfo[]> | null>(null);
   const fsReadRef = useRef<Promise<FsTables> | null>(null);
   // localStorage cache key for this device's slot names (deviceType + port name),
@@ -558,6 +564,12 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     // 0x0C) and lengths look like an assignment answer and an effect-change
     // frame. They are read by readUserIrSlots / uploadUserIr, nothing else.
     if (isUserIrReply(data)) return;
+    // A Global EQ float frame has the size and sub byte of an effect change below; it is not one.
+    const eqFrame = parseGlobalEqFrame(data);
+    if (eqFrame) {
+      globalEqFrameRef.current?.(eqFrame.index, eqFrame.value);
+      return;
+    }
     let handled = false;
     // Real-time hardware controls arrive (per current hypothesis) as standard
     // Control Change messages, NOT SysEx, so they must be routed BEFORE the
@@ -934,6 +946,12 @@ export function useMidiDevice(): UseMidiDeviceReturn {
       }
     }
   }, []);
+
+  const globalEq = useGlobalEq({
+    deviceState, inputRef, outputRef, onMidiMessage, collectChunks, pauseNameLoading,
+    suppressFxFor, patchWritesRef, fsBusyRef, irBusyRef, setDeviceState,
+    frameRef: globalEqFrameRef,
+  });
 
   const pullPreset = useCallback(async (slot: number): Promise<GP200Preset> => {
     await pauseNameLoading();
@@ -1781,7 +1799,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   return {
     status, handshakeStep, errorMessage, deviceName, currentSlot, presetNames, slotGear, namesLoadProgress,
     namesSyncing,
-    deviceInfo, currentPreset, userIrNames, deviceState,
+    deviceInfo, currentPreset, userIrNames, deviceState, globalEq,
     connect, disconnect, loadPresetNames, syncPresetNames, refreshNames,
     pullPreset, readPatch, pushPreset, writePresetToSlot, saveToSlot, renameSlot,
     bulkApply, bulkApplyProgress, cancelBulkApply,

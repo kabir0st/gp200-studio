@@ -28,6 +28,7 @@ const LEGACY_IDS = [
   'looper',
   'drums',
   'remote',
+  'globaleq',
   'patches',
   'setlists',
   'irloader',
@@ -38,7 +39,7 @@ const LEGACY_IDS = [
 
 describe('guide manifest', () => {
   it('has one entry per original guide section', () => {
-    expect(GUIDE_SECTIONS).toHaveLength(16);
+    expect(GUIDE_SECTIONS).toHaveLength(17);
   });
 
   it('keeps the original anchor ids, in order', () => {

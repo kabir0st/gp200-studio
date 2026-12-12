@@ -109,6 +109,7 @@ export default function MobileShell({
   drumMachine,
   sendCC,
   deviceState,
+  globalEq,
   canCopyCtrl,
   onBulkApply,
   bulkApplyProgress,
@@ -328,6 +329,7 @@ export default function MobileShell({
               onCloseRequest={onCloseRequest}
               sendCC={sendCC}
               deviceState={deviceState}
+              globalEq={globalEq}
             />
           </>
         )}

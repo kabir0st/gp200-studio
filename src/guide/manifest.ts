@@ -186,9 +186,30 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     title: 'MIDI remote & device state',
     metaTitle: 'MIDI Remote & Device State Readout — GP200 Studio',
     metaDescription:
-      'A virtual GP-200 front panel over MIDI CC: footswitches, bank and patch stepping, tempo and quick knobs, plus a read-only device state panel.',
+      'A virtual GP-200 front panel over MIDI CC: footswitches, bank and patch stepping, tempo and quick knobs, plus a readout of the tuner reference and drum kits.',
     blurb: 'A virtual front panel over MIDI CC, and a readout of what the unit reported.',
     lastmod: '2026-08-17',
+  },
+  {
+    id: 'globaleq',
+    slug: 'global-eq',
+    navLabel: 'Global EQ',
+    title: 'Global EQ: the whole pedal’s own EQ',
+    metaTitle: 'Edit the GP-200 Global EQ From Your Computer — GP200 Studio',
+    metaDescription:
+      'Change the GP-200 Global EQ with real controls: Low Cut, four bands and High Cut. It applies to every patch, is not saved in a patch, and is read back.',
+    blurb: 'Low Cut, four bands and High Cut for the whole pedal, sent live and read back from the unit.',
+    lastmod: '2026-12-12',
+    faq: [
+      {
+        q: 'Is the GP-200 Global EQ saved in a patch?',
+        a: 'No. The Global EQ belongs to the whole pedal and applies to every patch. It is not stored in a patch and not in a .prst file, so loading or saving a patch never changes it.',
+      },
+      {
+        q: 'Does the Global EQ change the USB audio output?',
+        a: 'No. According to the Valeton manual, the Global EQ does not affect the USB audio output.',
+      },
+    ],
   },
   {
     id: 'patches',

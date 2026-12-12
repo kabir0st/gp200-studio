@@ -27,6 +27,7 @@ interface BoardTopBarProps {
   onOpenLooper: () => void;
   onOpenDrums: () => void;
   onOpenRemote: () => void;
+  onOpenGlobalEq: () => void;
   /** browser drum machine is sounding (it survives the drawer closing) */
   drumsPlaying: boolean;
   sendCC: (command: CCCommand | CCCommand[]) => void;
@@ -100,6 +101,7 @@ export function BoardTopBar({
   onOpenLooper,
   onOpenDrums,
   onOpenRemote,
+  onOpenGlobalEq,
   drumsPlaying,
   sendCC,
   onActivateSlot,
@@ -194,6 +196,15 @@ export function BoardTopBar({
         >
           <ActionIcon name="remote" />
           <span className="db-label">REMOTE</span>
+        </button>
+        <button
+          type="button"
+          className="deck-btn"
+          title="Global EQ of the whole pedal (not saved in a patch)"
+          onClick={onOpenGlobalEq}
+        >
+          <ActionIcon name="geq" />
+          <span className="db-label">GLOBAL EQ</span>
         </button>
         {/* Stage lights: lit = light theme, dark = dark theme. It sits with the
             other environment controls in the bar rather than on the board, so

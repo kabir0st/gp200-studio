@@ -7,25 +7,21 @@ interface DeviceStatePanelProps {
 }
 
 /**
- * Read-only view of the 0x4E state dump pulled at connect (global EQ floats,
- * tuner A4 reference, drum style-group names , decoded 2026-08-09, see
- * docs/protocol-capture.md §4). Read-only on purpose: the global-EQ WRITE
- * frame was not found in the editor binary, and the 31 EQ floats are not yet
- * mapped to named bands , both need one hardware session (diff-map the dump
- * while changing one setting at a time). Until then this panel shows
- * device truth without pretending to edit it.
+ * What the 0x4E state dump pulled at connect says about the pedal itself:
+ * the tuner A4 reference and the drum style-group names (decoded 2026-08-09,
+ * see docs/protocol-capture.md §4). Both are shown, not edited. The Global EQ
+ * in the same dump has its own editor, GlobalEqPanel.
  */
 export function DeviceStatePanel({ connected, state }: DeviceStatePanelProps) {
   if (!connected || state === null) {
     return (
       <p className="font-mono-display text-caption text-text-muted">
-        Connect the GP-200 to read its global state (tuner, global EQ, drum
+        Connect the GP-200 to read its global state (tuner reference and drum
         kits). It is read once during the connect handshake.
       </p>
     );
   }
 
-  const eqFloats = state.globalEqFloats ?? [];
   const drumNames = state.drumStyleNames ?? [];
 
   return (
@@ -39,29 +35,6 @@ export function DeviceStatePanel({ connected, state }: DeviceStatePanelProps) {
         </div>
       )}
 
-      {eqFloats.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <SectionHeading>Global EQ · raw values</SectionHeading>
-          <div className="flex flex-wrap gap-1">
-            {eqFloats.map((eqValue, floatIndex) => (
-              // index is the identity: the dump is a fixed-order float block
-              <span
-                key={floatIndex}
-                className="font-mono-display text-caption text-text-secondary px-1.5 py-0.5
-                  rounded border border-border-active tabular-nums"
-                title={`Float ${floatIndex}`}
-              >
-                {formatEqValue(eqValue)}
-              </span>
-            ))}
-          </div>
-          <p className="font-mono-display text-caption text-text-muted">
-            Band labels and editing arrive once the float→band mapping is
-            hardware-verified (docs/protocol-capture.md §4).
-          </p>
-        </div>
-      )}
-
       {drumNames.length > 0 && (
         <div className="flex flex-col gap-1">
           <SectionHeading>Drum kits on device</SectionHeading>
@@ -72,9 +45,4 @@ export function DeviceStatePanel({ connected, state }: DeviceStatePanelProps) {
       )}
     </div>
   );
-}
-
-function formatEqValue(value: number): string {
-  if (Number.isInteger(value)) return String(value);
-  return value.toFixed(2);
 }

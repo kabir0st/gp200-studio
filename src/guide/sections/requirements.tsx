@@ -60,11 +60,10 @@ export function RequirementsBody() {
         by, or supported by Valeton.
       </p>
       <p>
-        Two things are known to be incomplete: writing global settings (tuner
-        reference, global EQ) back to the unit, and mapping the expression pedal
-        to loop-station levels. Both are blocked on protocol capture rather than
-        on effort, and both are read-only or experimental in the UI rather than
-        quietly unreliable.
+        Two things are known to be incomplete: writing the tuner reference back
+        to the unit, and mapping the expression pedal to loop-station levels.
+        Both are blocked on protocol capture rather than on effort, and both are
+        read-only or experimental in the UI rather than quietly unreliable.
       </p>
     </>
   );
