@@ -431,6 +431,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   const patchWritesRef = useRef(0);
   // One footswitch read or write at a time: both take over the input handler.
   const fsBusyRef = useRef(false);
+  const fsReadRef = useRef<Promise<FsTables> | null>(null);
   // localStorage cache key for this device's slot names (deviceType + port name),
   // computed during the handshake. null until connected / storage unavailable.
   const cacheKeyRef        = useRef<string | null>(null);
@@ -1281,16 +1282,19 @@ export function useMidiDevice(): UseMidiDeviceReturn {
 
   const readFootswitchTables = useCallback(async (): Promise<FsTables> => {
     if (!inputRef.current || !outputRef.current) throw new Error('The pedal is not connected.');
+    // Two callers asking at once (a re-mounted panel) share one read.
+    if (fsReadRef.current) return fsReadRef.current;
     if (fsBusyRef.current) throw new Error('A footswitch change is already in progress.');
     if (patchWritesRef.current > 0) {
       throw new Error('A patch is being written to the pedal. Try again once it has finished.');
     }
     fsBusyRef.current = true;
-    try {
-      return await readFsTablesNow();
-    } finally {
+    const read = readFsTablesNow().finally(() => {
       fsBusyRef.current = false;
-    }
+      fsReadRef.current = null;
+    });
+    fsReadRef.current = read;
+    return read;
   }, [readFsTablesNow]);
 
   const writeFootswitchChanges = useCallback(async (

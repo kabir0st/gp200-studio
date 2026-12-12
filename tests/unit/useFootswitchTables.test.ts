@@ -239,6 +239,17 @@ describe('writeFootswitchChanges', () => {
     expect(pedal.fsWrites).toHaveLength(1);
   });
 
+  it('shares one request between two reads made at the same time', async () => {
+    const { pedal, device } = await connected();
+    const before = pedal.stateDumpRequests;
+    const both = await settle(() => Promise.all([
+      device.current.readFootswitchTables(),
+      device.current.readFootswitchTables(),
+    ]));
+    expect(both[0].tables[1].codes).toEqual(SEED_FS_TABLES[1]);
+    expect(pedal.stateDumpRequests - before).toBe(1);
+  });
+
   it('refuses while a read is running', async () => {
     const { device } = await connected();
     let read: Promise<FsTables> | undefined;
