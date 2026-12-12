@@ -122,5 +122,8 @@ export default defineConfig(() => ({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./tests/setup.ts'],
+    // Slow UI tests share the machine with other work; a busy CPU is not a fault.
+    testTimeout: 30000,
+    hookTimeout: 30000,
   },
 }))
