@@ -107,6 +107,22 @@ export const ROUTES: readonly Route[] = [
     },
   },
   {
+    // A separate page for the GP-150 and GP-180, so the GP-200 editor stays as it is. Its static body
+    // (src/components/gp1x0/Gp1x0Shell.tsx) is what a visitor with JavaScript off sees.
+    path: '/gp150-gp180',
+    shell: 'main',
+    kind: 'app',
+    sitemap: { priority: '0.6', lastmod: NEWEST },
+    meta: {
+      path: '/gp150-gp180',
+      title: 'GP-150 and GP-180 Editor (Untested) — GP200 Studio',
+      description:
+        'A free browser editor for the Valeton GP-150 and GP-180: open, edit and back up patches. New, and not yet tested on a real GP-150 or GP-180.',
+      ogType: 'website',
+      jsonLd: [],
+    },
+  },
+  {
     path: '/guide',
     shell: 'guide',
     kind: 'guide',
