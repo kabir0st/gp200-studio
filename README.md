@@ -281,5 +281,13 @@ Thanks for the initial reverse-engineering groundwork to
 **[phash/gp200editor](https://github.com/phash/gp200editor)**: the `.prst` file
 format and the SysEx protocol.
 
+The GP-150 and GP-180 page (`src/gp1x0`) is new and has not been tried on a real
+GP-150 or GP-180. Its protocol code and file layout are ported from
+**[VLTN-Tone-Studio](https://github.com/grzmol/VLTN-Tone-Studio)** (GPL-3.0), which
+rests on USB captures by
+**[majabojarska/Valeton-GP180-Rev-Eng](https://github.com/majabojarska/Valeton-GP180-Rev-Eng)**
+(GPL-3.0). The effect names and knob ranges for these two pedals come from
+Valeton's module data, as normalised by that project.
+
 Made by [Kabir Tamari](https://kabirtamari.com). Free and open source under
 [GPL-3.0](LICENSE), so it stays that way.

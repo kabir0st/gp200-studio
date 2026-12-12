@@ -149,6 +149,7 @@ export function StartScreen({
         <p className="start-links">
           <a href="/home">What is GP200 Studio? →</a>
           <a href="/guide">Read the guide →</a>
+          <a href="/gp150-gp180">Using a GP-150 or GP-180? →</a>
         </p>
 
         <Credits className="start-credits" />

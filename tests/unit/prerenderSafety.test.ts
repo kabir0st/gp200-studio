@@ -31,7 +31,7 @@ describe('prerender safety', () => {
   it('renders every route to static markup with no browser globals', async () => {
     const { render, ROUTE_PATHS } = await import('@/prerender/entry-server');
 
-    expect(ROUTE_PATHS).toHaveLength(23);
+    expect(ROUTE_PATHS).toHaveLength(25);
 
     for (const path of ROUTE_PATHS) {
       const page = render(path);
@@ -144,10 +144,19 @@ describe('prerender safety', () => {
     expect(body).not.toContain('class="lp ');
   });
 
+  it('renders the GP-150 / GP-180 page as static text with the untested sentence and real links', async () => {
+    const { render } = await import('@/prerender/entry-server');
+    const body = render('/gp150-gp180').body;
+    expect(body).toContain('GP-150 and GP-180 editor');
+    expect(body).toContain('It has not been tried on a real GP-150 or GP-180 yet.');
+    expect(body).toContain('href="/"');
+    expect(render('/').body).toContain('href="/gp150-gp180"');
+  });
+
   it('emits a sitemap listing every indexable URL', async () => {
     const { sitemapXml } = await import('@/prerender/entry-server');
     const xml = sitemapXml();
-    expect((xml.match(/<loc>/g) ?? [])).toHaveLength(21);
+    expect((xml.match(/<loc>/g) ?? [])).toHaveLength(23);
     expect(xml).toContain('<loc>https://gp200studio.com/</loc>');
     expect(xml).toContain('<loc>https://gp200studio.com/home</loc>');
     expect(xml).toContain('<loc>https://gp200studio.com/guide/loop-station</loc>');
