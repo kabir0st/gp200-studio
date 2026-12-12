@@ -31,7 +31,7 @@ describe('prerender safety', () => {
   it('renders every route to static markup with no browser globals', async () => {
     const { render, ROUTE_PATHS } = await import('@/prerender/entry-server');
 
-    expect(ROUTE_PATHS).toHaveLength(21);
+    expect(ROUTE_PATHS).toHaveLength(22);
 
     for (const path of ROUTE_PATHS) {
       const page = render(path);
@@ -147,7 +147,7 @@ describe('prerender safety', () => {
   it('emits a sitemap listing every indexable URL', async () => {
     const { sitemapXml } = await import('@/prerender/entry-server');
     const xml = sitemapXml();
-    expect((xml.match(/<loc>/g) ?? [])).toHaveLength(19);
+    expect((xml.match(/<loc>/g) ?? [])).toHaveLength(20);
     expect(xml).toContain('<loc>https://gp200studio.com/</loc>');
     expect(xml).toContain('<loc>https://gp200studio.com/home</loc>');
     expect(xml).toContain('<loc>https://gp200studio.com/guide/loop-station</loc>');
