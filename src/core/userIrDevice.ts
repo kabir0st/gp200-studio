@@ -37,3 +37,21 @@ export interface UserIrUploadOptions {
   /** Abort between frames. Once every frame is sent the upload can no longer be cancelled. */
   signal?: AbortSignal;
 }
+
+export type ToneRenameStatus =
+  /** The name reads back from the pedal as sent (or the name was already that). */
+  | 'done'
+  /** Sent, but it could not be confirmed (no answer to the name read). */
+  | 'done-unchecked'
+  /** Refused with nothing sent, or the pedal did not take the name. */
+  | 'failed';
+
+export interface ToneRenameResult {
+  status: ToneRenameStatus;
+  /** Plain English, ready to show to the player. */
+  message: string;
+  /** What the pedal calls the slot now, when it could be read; null when it could not. */
+  nameNow: string | null;
+  /** The name before the rename, null if it was not read. */
+  nameBefore: string | null;
+}

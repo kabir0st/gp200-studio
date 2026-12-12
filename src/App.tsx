@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { usePreset } from '@/hooks/usePreset';
 import { applyFxScenario, findFxScenario } from '@/core/fxScenarios';
+import { useToneNameSync } from '@/hooks/useToneNameSync';
 import { useMidiDevice } from '@/hooks/useMidiDevice';
 import { useLooper } from '@/hooks/useLooper';
 import { useDrumMachine } from '@/hooks/useDrumMachine';
@@ -95,6 +96,7 @@ function App() {
     reset,
   } = usePreset();
   const midiDevice = useMidiDevice();
+  useToneNameSync(midiDevice.userIrNames); // renamed User IRs / SnapTones show in every effect list
   const setLists = useSetLists();
   const isPhone = useIsPhone();
   // Stage theme (light/dark). Owned here rather than in the board so both
@@ -1218,6 +1220,8 @@ function App() {
         onExportRequest={() => setShowExportDialog(true)}
         userIrNames={midiDevice.userIrNames}
         onReadUserIrSlots={midiDevice.readUserIrSlots}
+        onReadSnapToneSlots={midiDevice.readSnapToneSlots}
+        onRenameToneSlot={midiDevice.renameToneSlot}
         onUploadUserIr={midiDevice.uploadUserIr}
         errorMessage={loadError}
         onDismissError={() => setLoadError(null)}

@@ -10,6 +10,8 @@
  *   0x07 = AMP                  0x08 = AMP (extra)   0x0A = CAB
  *   0x0B = DLY                  0x0C = RVB           0x0F = SnapTone
  */
+import { getToneName } from './toneNames';
+
 
 export interface EffectInfo {
   /** Display name as shown in the GP-200 editor software */
@@ -361,6 +363,11 @@ export const EFFECT_MAP: Record<number, EffectInfo> = {
 
 /** Returns the effect display name, or "Unknown (0xHEX)" for unmapped codes. */
 export function getEffectName(effectId: number): string {
+  return getToneName(effectId) ?? getStaticEffectName(effectId);
+}
+
+/** The built-in name from EFFECT_MAP, ignoring the names the pedal gave its User IRs and SnapTones. Use for art and description lookups. */
+export function getStaticEffectName(effectId: number): string {
   return EFFECT_MAP[effectId]?.name ?? `Unknown (0x${effectId.toString(16).toUpperCase().padStart(8, '0')})`;
 }
 
@@ -388,7 +395,7 @@ export function getEffectsByModule(module: string): { effectId: number; name: st
   const results: { effectId: number; name: string }[] = [];
   for (const [id, info] of Object.entries(EFFECT_MAP)) {
     if (info.module === module) {
-      results.push({ effectId: Number(id), name: info.name });
+      results.push({ effectId: Number(id), name: getToneName(Number(id)) ?? info.name });
     }
   }
   return results.sort((a, b) => a.name.localeCompare(b.name));

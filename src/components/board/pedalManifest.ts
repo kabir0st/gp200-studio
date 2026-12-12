@@ -8,7 +8,7 @@
  * slot's art is found via getEffectName/getModuleName.
  */
 import { useEffect, useState } from 'react';
-import { getEffectName, getModuleName } from '@/core/effectNames';
+import { getModuleName, getStaticEffectName } from '@/core/effectNames';
 import { EFFECT_DESCRIPTIONS } from '@/core/effectDescriptions';
 
 export interface PedalArtColors {
@@ -107,12 +107,12 @@ export function buildManifestIndex(entries: PedalArtEntry[]): ManifestIndex {
 /** Art entry for an effect, or undefined when no artwork exists for it. */
 export function lookupPedalArt(index: ManifestIndex | null, effectId: number): PedalArtEntry | undefined {
   if (!index) return undefined;
-  return index.get(`${getModuleName(effectId)}::${getEffectName(effectId)}`);
+  return index.get(`${getModuleName(effectId)}::${getStaticEffectName(effectId)}`);
 }
 
 /** What an effect is based on: the artwork's `basedOn`, else the written description. */
 export function basedOnOf(index: ManifestIndex | null, effectId: number): string {
-  return lookupPedalArt(index, effectId)?.basedOn ?? EFFECT_DESCRIPTIONS[getEffectName(effectId)] ?? '';
+  return lookupPedalArt(index, effectId)?.basedOn ?? EFFECT_DESCRIPTIONS[getStaticEffectName(effectId)] ?? '';
 }
 
 export function pedalArtUrl(entry: PedalArtEntry): string {

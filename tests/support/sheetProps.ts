@@ -31,6 +31,8 @@ export function sheetProps(overrides: Partial<HostProps> = {}): HostProps {
     onExportRequest: noop,
     userIrNames: [],
     onReadUserIrSlots: () => Promise.resolve([]),
+    onReadSnapToneSlots: () => Promise.resolve([]),
+    onRenameToneSlot: () => Promise.reject(new Error('unused')),
     onUploadUserIr: () => Promise.reject(new Error('unused')),
     ...overrides,
   };
