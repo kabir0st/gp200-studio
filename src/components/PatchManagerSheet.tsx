@@ -9,6 +9,9 @@ import { usePickerFilters } from '@/hooks/usePickerFilters';
 import type { SetListsApi } from '@/hooks/useSetLists';
 import type { PatchGear } from '@/core/patchGear';
 import { UserIrDialog } from './UserIrDialog';
+import { NamImportDialog } from './NamImportDialog';
+import type { ToneSlot } from '@/core/toneSlots';
+import type { SnapToneUploadOptions, SnapToneUploadResult } from '@/core/snaptoneDevice';
 import { USER_IR_SLOTS } from '@/core/userIr';
 import type { UserIrSlotInfo, UserIrUploadOptions, UserIrUploadResult } from '@/core/userIrDevice';
 import { SlotWritePanel } from './SlotWritePanel';
@@ -97,6 +100,14 @@ export interface PatchManagerSheetProps {
     samples: Int32Array,
     options: UserIrUploadOptions,
   ) => Promise<UserIrUploadResult>;
+  /** NAM import: read the 10 SnapTone slots and send a SnapTone. The button is hidden when absent. */
+  onReadSnapToneSlots?: () => Promise<ToneSlot[]>;
+  onUploadSnapTone?: (
+    slot: number,
+    name: string,
+    blob: Uint8Array,
+    options: SnapToneUploadOptions,
+  ) => Promise<SnapToneUploadResult>;
   /** Why the last patch action failed. Shown in the sheet because the app's own
    *  error banner sits behind this dialog's overlay. */
   errorMessage?: string | null;
@@ -153,6 +164,8 @@ export function PatchManagerSheet({
   userIrNames,
   onReadUserIrSlots,
   onUploadUserIr,
+  onReadSnapToneSlots,
+  onUploadSnapTone,
   errorMessage = null,
   onDismissError,
   noticeMessage = null,
@@ -167,6 +180,7 @@ export function PatchManagerSheet({
   const [stage, setStage] = useState(false);
   const [irListOpen, setIrListOpen] = useState(false);
   const [irDialogOpen, setIrDialogOpen] = useState(false);
+  const [namDialogOpen, setNamDialogOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -605,6 +619,19 @@ export function PatchManagerSheet({
             >
               Load IR from WAV…
             </button>
+            {onReadSnapToneSlots && onUploadSnapTone && (
+              <button
+                type="button"
+                onClick={() => setNamDialogOpen(true)}
+                disabled={writing}
+                className="font-mono-display text-caption min-h-10 px-2 rounded border border-border-active
+                  hover:border-accent hover:text-accent disabled:opacity-40"
+                style={{ color: 'var(--text-secondary)' }}
+                title="Turn a NAM amp model into a SnapTone and put it into one of the 10 SnapTone slots"
+              >
+                Import NAM…
+              </button>
+            )}
           </div>
           {irListOpen && (
             <>
@@ -1194,6 +1221,15 @@ export function PatchManagerSheet({
       readSlots={onReadUserIrSlots}
       upload={onUploadUserIr}
     />
+    {onReadSnapToneSlots && onUploadSnapTone && (
+      <NamImportDialog
+        open={open && namDialogOpen}
+        onClose={() => setNamDialogOpen(false)}
+        connected={connected}
+        readSlots={onReadSnapToneSlots}
+        upload={onUploadSnapTone}
+      />
+    )}
     </>
   );
 }

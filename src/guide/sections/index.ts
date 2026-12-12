@@ -12,6 +12,7 @@ import { RemoteBody } from './remote';
 import { PatchesBody } from './patches';
 import { SetListsBody } from './setLists';
 import { IrLoaderBody } from './irLoader';
+import { NamImportBody } from './namImport';
 import { ConnectBody } from './connect';
 import { FilesBody } from './files';
 import { RequirementsBody } from './requirements';
@@ -39,6 +40,7 @@ export const SECTION_BODIES: Readonly<Record<string, ComponentType>> = {
   'managing-patches': PatchesBody,
   'set-lists': SetListsBody,
   'load-ir-from-wav': IrLoaderBody,
+  'import-nam-model': NamImportBody,
   'connect-gp-200': ConnectBody,
   'prst-files': FilesBody,
   requirements: RequirementsBody,

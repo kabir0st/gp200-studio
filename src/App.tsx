@@ -1209,6 +1209,8 @@ function App() {
         userIrNames={midiDevice.userIrNames}
         onReadUserIrSlots={midiDevice.readUserIrSlots}
         onUploadUserIr={midiDevice.uploadUserIr}
+        onReadSnapToneSlots={midiDevice.readSnapToneSlots}
+        onUploadSnapTone={midiDevice.uploadSnapTone}
         errorMessage={loadError}
         onDismissError={() => setLoadError(null)}
         noticeMessage={batchNotice}

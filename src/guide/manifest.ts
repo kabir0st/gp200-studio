@@ -246,6 +246,23 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     ],
   },
   {
+    id: 'namimport',
+    slug: 'import-nam-model',
+    navLabel: 'Import a NAM model',
+    title: 'Import a NAM model',
+    metaTitle: 'Import a NAM Amp Model as a SnapTone — GP200 Studio',
+    metaDescription:
+      'Turn a Neural Amp Modeler (.nam) file into a SnapTone for the Valeton GP-200: which files work, how to listen first, and how to choose a slot safely.',
+    blurb: 'Turn a NAM file into a SnapTone, listen to it, and send it to one of the pedal’s 10 slots.',
+    lastmod: '2026-12-12',
+    faq: [
+      {
+        q: 'Can the GP-200 run NAM files?',
+        a: 'No. The pedal does not run NAM files. GP200 Studio turns a WaveNet NAM file into a simpler SnapTone that behaves as much like it as it can, lets you listen to the result in your browser, and sends it to one of the 10 SnapTone slots. It is an approximation, and this first version has not been compared on a real pedal yet.',
+      },
+    ],
+  },
+  {
     id: 'connect',
     slug: 'connect-gp-200',
     navLabel: 'Connecting your GP-200',

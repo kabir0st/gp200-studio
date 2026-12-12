@@ -46,6 +46,21 @@ import type {
   UserIrUploadOptions,
   UserIrUploadResult,
 } from '@/core/userIrDevice';
+import {
+  buildSnapToneNameQuery,
+  parseSnapToneNameReply,
+  parseSnapToneResult,
+} from '@/core/snaptoneProtocol';
+import {
+  SNAPTONE_RESULT_WAIT_MS,
+  SNAPTONE_FRAME_GAP_MS,
+  checkSnapToneUpload,
+  runSnapToneUpload,
+  type SnapToneIo,
+  type SnapToneUploadOptions,
+  type SnapToneUploadResult,
+} from '@/core/snaptoneDevice';
+import { SNAPTONE_SLOTS, type ToneSlot } from '@/core/toneSlots';
 import { useMidiSend } from './useMidiSend';
 
 const READ_TIMEOUT_MS = 3000;
@@ -88,7 +103,8 @@ function firstRecordType(data: Uint8Array): number | null {
 function isUserIrReply(data: Uint8Array): boolean {
   if (data[8] !== 0x12 || (data[9] !== 0x1C && data[9] !== 0x0C)) return false;
   const type = firstRecordType(data);
-  return type === 0x1009 || type === 0x100B;
+  // 0x1012 / 0x1014 are the SnapTone name reply and upload result (same shapes).
+  return type === 0x1009 || type === 0x100B || type === 0x1012 || type === 0x1014;
 }
 
 function isSysEx(data: Uint8Array, cmd: number, sub: number): boolean {
@@ -312,6 +328,19 @@ export interface UseMidiDeviceReturn {
     samples: Int32Array,
     options?: UserIrUploadOptions,
   ) => Promise<UserIrUploadResult>;
+  /** feature 9 owns this; take its version on merge. Names of the 10 SnapTone
+   *  slots (0x1012 query, one per slot). Throws an Error with a plain message. */
+  readSnapToneSlots: () => Promise<ToneSlot[]>;
+  /** Send a GP-200 SnapTone blob (0x1288 bytes) to a SnapTone slot (0..9),
+   *  wait for the pedal's 0x1014 result and read the name back. Never throws
+   *  for a pedal problem; refuses (status 'failed', nothing sent) a bad blob,
+   *  an empty or over-long name, or while anything else is writing. */
+  uploadSnapTone: (
+    slot: number,
+    name: string,
+    blob: Uint8Array,
+    options?: SnapToneUploadOptions,
+  ) => Promise<SnapToneUploadResult>;
   /** Read the three footswitch tables (and the active mode) fresh from the
    *  pedal. Throws an Error with a plain message when the pedal doesn't answer,
    *  the data is malformed, a patch write is running or another footswitch
@@ -1752,6 +1781,124 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [onMidiMessage, pauseNameLoading, readIrName, setIrNames, trackPatchWrite]);
 
+  // SnapTones: same exchange as User IRs with records 0x1012 (name), 0x1013
+  // (upload, 69 frames) and 0x1014 (result). The logic lives in snaptoneDevice.ts.
+
+  /** One SnapTone name read, retried once. Callers hold irBusyRef. */
+  const readSnapName = useCallback(async (slot: number): Promise<{ name: string; flag: number } | null> => {
+    for (let attempt = 0; attempt < IR_NAME_ATTEMPTS; attempt++) {
+      const input = inputRef.current;
+      const output = outputRef.current;
+      if (!input || !output) return null;
+      try {
+        const reply = waitForResponse(
+          input,
+          (d) => d[8] === 0x12 && d[9] === 0x1C && parseSnapToneNameReply(d)?.slot === slot,
+          IR_NAME_TIMEOUT_MS,
+          onMidiMessage,
+        );
+        reply.catch(() => undefined);
+        output.send(buildSnapToneNameQuery(slot));
+        const parsed = parseSnapToneNameReply(await reply);
+        if (parsed) return { name: parsed.name, flag: parsed.flag };
+      } catch {
+        // no answer; try once more
+      }
+      await wait(READ_GAP_MS);
+    }
+    return null;
+  }, [onMidiMessage]);
+
+  /** Refuses (message) while another IR/SnapTone, footswitch or patch operation runs. */
+  const busyReason = (): string | null => {
+    if (!inputRef.current || !outputRef.current) return 'The pedal is not connected.';
+    if (irBusyRef.current) return 'Another IR or SnapTone is still being read or loaded.';
+    if (fsBusyRef.current) return 'A footswitch change is in progress. Try again once it has finished.';
+    if (patchWritesRef.current > 0) return 'A patch is being written to the pedal. Try again once it has finished.';
+    return null;
+  };
+
+  // feature 9 owns readSnapToneSlots; take its version on merge.
+  const readSnapToneSlots = useCallback(async (): Promise<ToneSlot[]> => {
+    const busy = busyReason();
+    if (busy) throw new Error(busy);
+    irBusyRef.current = true;
+    try {
+      return await trackPatchWrite(async () => {
+        await pauseNameLoading();
+        const slots: ToneSlot[] = [];
+        for (let slot = 0; slot < SNAPTONE_SLOTS; slot++) {
+          const read = await readSnapName(slot);
+          if (!read) throw new Error('The pedal did not answer when asked for its SnapTone names.');
+          slots.push({ slot, name: read.name, filled: read.flag !== 1 });
+          await wait(READ_GAP_MS);
+        }
+        return slots;
+      });
+    } finally {
+      irBusyRef.current = false;
+    }
+  }, [pauseNameLoading, readSnapName, trackPatchWrite]);
+
+  const uploadSnapTone = useCallback(async (
+    slot: number,
+    name: string,
+    blob: Uint8Array,
+    options: SnapToneUploadOptions = {},
+  ): Promise<SnapToneUploadResult> => {
+    const refuse = (message: string): SnapToneUploadResult =>
+      ({ status: 'failed', message: `${message} Nothing was sent.`, nameNow: null, nameBefore: null });
+    const problem = checkSnapToneUpload(slot, name, blob) ?? busyReason();
+    if (problem) return refuse(problem);
+    irBusyRef.current = true;
+    let restore: (() => void) | null = null;
+    try {
+      return await trackPatchWrite(async () => {
+        await pauseNameLoading();
+        const input = inputRef.current;
+        const output = outputRef.current;
+        if (!input || !output) return refuse('The pedal is not connected.');
+        const io: SnapToneIo = {
+          send: (frame) => output.send(frame),
+          wait,
+          readName: async (s) => (await readSnapName(s))?.name ?? null,
+          listenForResult: (s) => {
+            let status: number | null = null;
+            let notify: (() => void) | null = null;
+            const handler = (event: { data: unknown }) => {
+              onMidiMessage(event);
+              const data = getBytes(event.data);
+              if (data[8] !== 0x12 || data[9] !== 0x0C) return;
+              const parsed = parseSnapToneResult(data);
+              if (parsed && parsed.slot === s) { status = parsed.status; notify?.(); }
+            };
+            restore = () => { if (input.onmidimessage === handler) input.onmidimessage = onMidiMessage; };
+            input.onmidimessage = handler;
+            return {
+              wait: (ms) => new Promise<number | null>((resolve) => {
+                if (status !== null) { resolve(status); return; }
+                const timer = setTimeout(() => resolve(status), ms);
+                notify = () => { clearTimeout(timer); resolve(status); };
+              }),
+            };
+          },
+          // Echoes of our own traffic stay out of the editor.
+          beforeSend: (n) => suppressFxFor(n * SNAPTONE_FRAME_GAP_MS + SNAPTONE_RESULT_WAIT_MS),
+          afterSend: () => restore?.(),
+        };
+        return await runSnapToneUpload(io, slot, name, blob, options);
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      return { status: 'failed', message: `Sending the SnapTone failed (${reason}). Slot ${slot + 1} may be unchanged.`, nameNow: null, nameBefore: null };
+    } finally {
+      (restore as (() => void) | null)?.();
+      irBusyRef.current = false;
+    }
+    // suppressFxFor is a plain function over a stable ref, like muteEchoes' use.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [onMidiMessage, pauseNameLoading, readSnapName, trackPatchWrite]);
+
   // All send* helpers + device-callback setters come from useMidiSend (see
   // the top of the hook where `send` is instantiated). The return value at
   // the bottom spreads them onto the public API.
@@ -1805,6 +1952,8 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     writeFootswitchChanges,
     readUserIrSlots,
     uploadUserIr,
+    readSnapToneSlots,
+    uploadSnapTone,
     sendFsTarget: send.sendFsTarget,
     sendFsCombo: send.sendFsCombo,
     sendAutoCabMatch: send.sendAutoCabMatch,
