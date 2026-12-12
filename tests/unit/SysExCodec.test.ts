@@ -1387,6 +1387,13 @@ describe('SysExCodec: only a save may carry the save record', () => {
     return decoded[0] === 0x03 && decoded[1] === 0x20;
   };
 
+  it('carries the absolute slot, the 0x5A the pedal requires, and the name (#9)', () => {
+    const decoded = SysExCodec.nibbleDecode(SysExCodec.buildSaveCommit('My Patch', 200).slice(13, -1));
+    expect([...decoded.subarray(0, 8)]).toEqual([0x03, 0x20, 20, 0, 200, 0, 0x5A, 0]);
+    expect(String.fromCharCode(...decoded.subarray(8, 16))).toBe('My Patch');
+    expect([...decoded.subarray(16)]).toEqual(new Array(8).fill(0));
+  });
+
   it('is sent by buildSaveCommit and by no live-edit builder', () => {
     expect(isSaveRecord(SysExCodec.buildSaveCommit('Name', 1))).toBe(true);
     const liveEdits = [

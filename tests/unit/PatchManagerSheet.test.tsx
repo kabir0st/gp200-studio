@@ -77,6 +77,42 @@ describe('PatchManagerSheet', () => {
     expect(activate?.disabled).toBe(true);
   });
 
+  describe('FILE row import', () => {
+    const pick = (container: HTMLElement) => {
+      const file = new File([new Uint8Array([1, 2, 3])], 'a.prst');
+      const input = container.ownerDocument.querySelector('input[type="file"]');
+      fireEvent.change(input!, { target: { files: [file] } });
+    };
+
+    it('asks before overwriting the active slot, since it saves there', async () => {
+      const { props, container } = renderSheet({ currentSlot: 1 });
+      pick(container);
+      const prompt = await screen.findByRole('alertdialog');
+      expect(prompt.textContent).toMatch(/Overwrite 1-?B “Crunch”/);
+      expect(props.onImportFile).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('Overwrite'));
+      expect(props.onImportFile).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]));
+      expect(props.onImportToSlot).not.toHaveBeenCalled();
+      expect(props.onClose).toHaveBeenCalled();
+    });
+
+    it('imports nothing when the prompt is cancelled', async () => {
+      const { props, container } = renderSheet();
+      pick(container);
+      await screen.findByRole('alertdialog');
+      fireEvent.click(screen.getByText('Cancel'));
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(props.onImportFile).not.toHaveBeenCalled();
+    });
+
+    it('opens the file straight away when no pedal is connected', async () => {
+      const { props, container } = renderSheet({ connected: false, currentSlot: null });
+      pick(container);
+      await vi.waitFor(() => expect(props.onImportFile).toHaveBeenCalled());
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+  });
+
   it('editor-file export works offline and closes the sheet first', () => {
     const { props } = renderSheet({ connected: false });
     const exportButton = screen.getByText('EXPORT .PRST').closest('button');

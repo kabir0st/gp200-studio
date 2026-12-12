@@ -10,7 +10,7 @@ import { hexOfBytes } from '@/core/looperTriggers';
 import type { GP200Preset } from '@/core/types';
 import type { CCCommand } from '@/core/ccControl';
 import { presetNameCacheKey, loadCachedNames, saveCachedNames } from '@/core/presetNameCache';
-import type { BulkApplyOptions, BulkApplyProgress } from '@/core/bulkApply';
+import type { BulkApplyOptions, BulkApplyProgress, BulkApplyResult } from '@/core/bulkApply';
 import { createPresetReadCollector } from '@/core/presetRead';
 import { track } from '@/core/analytics';
 import { PRSTEncoder } from '@/core/PRSTEncoder';
@@ -57,6 +57,13 @@ function portName(port: unknown): string | null {
 function isGP200Port(port: unknown): boolean {
   const name = portName(port);
   return typeof name === 'string' && name.includes('GP-200');
+}
+
+/** `name` as the pedal's 16-byte field will hold it. */
+function asStoredName(name: string): string {
+  const bytes = name.slice(0, 16).split('').map((char) => char.charCodeAt(0) & 0xFF);
+  const end = bytes.indexOf(0);
+  return String.fromCharCode(...(end < 0 ? bytes : bytes.slice(0, end))).trim();
 }
 
 /** `navigator.userAgent`, or '' under the prerender's bare Node environment. */
@@ -169,10 +176,13 @@ export interface UseMidiDeviceReturn {
   pullPreset: (slot: number) => Promise<GP200Preset>;
   pushPreset: (preset: GP200Preset, slot: number) => Promise<void>;
   writePresetToSlot: (preset: GP200Preset, slot: number) => Promise<void>;
+  /** Store the pedal's edit buffer into a slot under a name, then read the name
+   *  back. Rejects when the pedal didn't keep it. No-op while disconnected. */
   saveToSlot: (presetName: string, slot?: number) => Promise<void>;
-  /** Rename a slot without touching its effect data. Briefly switches the
-   *  device to the target slot (required to load the editing buffer), then
-   *  save-commits under the new name and restores the previous slot. */
+  /** Rename a slot. Briefly switches the device to the target slot (required to
+   *  load the editing buffer), saves it under the new name and restores the
+   *  previous slot. Renaming the active slot also saves its pending edits, as
+   *  renaming on the pedal does. */
   renameSlot: (slot: number, name: string) => Promise<void>;
   /** Write the same CTRL assignments and/or patch volume into every listed
    *  slot (preset-change → live writes → save-commit per slot). Progress in
@@ -180,7 +190,7 @@ export interface UseMidiDeviceReturn {
   bulkApply: (
     slots: number[],
     options: BulkApplyOptions,
-  ) => Promise<{ done: number; cancelled: boolean }>;
+  ) => Promise<BulkApplyResult>;
   bulkApplyProgress: BulkApplyProgress | null;
   cancelBulkApply: () => void;
   sendToggle: (blockIndex: number, enabled: boolean) => void;
@@ -771,6 +781,34 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     return SysExCodec.parseReadChunks(chunks);
   }, [onMidiMessage, pauseNameLoading]);
 
+  /** Read one slot's name off the pedal, or null if it won't answer. There is no
+   *  lighter request for this: the "name-only" variant this used to try first
+   *  declared twice the length it carried, so the pedal sat waiting for the
+   *  rest and every first attempt timed out. */
+  const requestSlotName = useCallback(async (slot: number): Promise<string | null> => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!inputRef.current || !outputRef.current) return null;
+      try {
+        const chunks = await readPresetChunks(
+          inputRef.current, outputRef.current, slot, NAME_READ_TIMEOUT_MS, onMidiMessage,
+        );
+        return SysExCodec.parsePresetName(chunks[0]);
+      } catch {
+        // The flag outlives the scan it stopped, so it only counts during one.
+        if (namesLoadRunningRef.current && namesLoadAbortRef.current) return null;
+      }
+    }
+    return null;
+  }, [onMidiMessage]);
+
+  /** Mute what the pedal says back while we move it between slots. It echoes each
+   *  hop as a slot change and re-reports every block's state; acted on, those
+   *  would pull patches and flip blocks in the editor mid-operation. */
+  function muteEchoes(ms: number) {
+    suppressFxFor(ms);
+    suppressSlotEchoUntilRef.current = Date.now() + ms;
+  }
+
   const pushPreset = useCallback(async (preset: GP200Preset, slot: number): Promise<void> => {
     await pauseNameLoading();
     if (!outputRef.current) throw new Error('Not connected');
@@ -879,17 +917,36 @@ export function useMidiDevice(): UseMidiDeviceReturn {
 
   const saveToSlot = useCallback(async (presetName: string, slot?: number): Promise<void> => {
     if (!outputRef.current) return;
+    await pauseNameLoading();
+    const output = outputRef.current;
+    if (!output) return;
     // Save-commit persists the device's current editing buffer to flash.
     // Live edits (toggle, param, reorder) already updated the editing buffer.
-    // Valeton flow: save-commit → preset-change (re-select slot to confirm).
-    // decoded[4] must be the sub-slot index (A=0,B=1,C=2,D=3); otherwise device saves to wrong slot!
+    // The official editor follows it with a preset change to the same slot.
     const targetSlot = slot ?? currentSlotRef.current ?? 0;
-    const msg = SysExCodec.buildSaveCommit(presetName, targetSlot);
-    console.log(`[GP-200] save-commit: name="${presetName}" slot=${targetSlot} (sub=${targetSlot % 4})`);
-    outputRef.current.send(msg);
+    const label = SysExCodec.slotToLabel(targetSlot);
+    console.log(`[GP-200] save-commit: name="${presetName}" slot=${targetSlot} (${label})`);
+    muteEchoes(2000);
+    output.send(SysExCodec.buildSaveCommit(presetName, targetSlot));
+    await wait(50);
+    output.send(SysExCodec.buildPresetChange(targetSlot));
+    setCurrentSlot(targetSlot); currentSlotRef.current = targetSlot;
     // Wait for device to write to flash
-    await new Promise(r => setTimeout(r, 300));
-  }, []);
+    await wait(300);
+
+    // A save is never acknowledged, and one the pedal ignored looks exactly like
+    // one it kept. The name is the part we can check cheaply.
+    const stored = await requestSlotName(targetSlot);
+    if (stored === null) throw new Error(`couldn't read ${label} back to confirm the save`);
+    presetNamesRef.current[targetSlot] = stored;
+    setPresetNames([...presetNamesRef.current]);
+    persistNames();
+    if (stored.trim() !== asStoredName(presetName)) {
+      throw new Error(`the pedal didn't keep the save: ${label} is still "${stored}"`);
+    }
+    // muteEchoes is a plain function over stable refs, like suppressFxFor.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [pauseNameLoading, requestSlotName, persistNames]);
 
   const writePresetToSlot = useCallback(async (preset: GP200Preset, slot: number): Promise<void> => {
     await pauseNameLoading();
@@ -945,37 +1002,9 @@ export function useMidiDevice(): UseMidiDeviceReturn {
       output.send(SysExCodec.buildAuthorName(preset.author));
       await new Promise(r => setTimeout(r, 30));
     }
-    output.send(SysExCodec.buildSaveCommit(preset.patchName, slot));
-    // Wait for device to finish writing to flash before returning
-    await new Promise(r => setTimeout(r, 300));
+    await saveToSlot(preset.patchName, slot);
     console.log(`[GP-200] writeToSlot complete: ${label} → "${preset.patchName}"`);
-
-    // Update local state
-    presetNamesRef.current[slot] = preset.patchName;
-    setPresetNames([...presetNamesRef.current]);
-    persistNames();
-    setCurrentSlot(slot); currentSlotRef.current = slot;
-  }, [pauseNameLoading, persistNames]);
-
-  /** Read one slot's name off the pedal, or null if it won't answer. There is no
-   *  lighter request for this: the "name-only" variant this used to try first
-   *  declared twice the length it carried, so the pedal sat waiting for the
-   *  rest and every first attempt timed out. */
-  const requestSlotName = useCallback(async (slot: number): Promise<string | null> => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (!inputRef.current || !outputRef.current) return null;
-      try {
-        const chunks = await readPresetChunks(
-          inputRef.current, outputRef.current, slot, NAME_READ_TIMEOUT_MS, onMidiMessage,
-        );
-        return SysExCodec.parsePresetName(chunks[0]);
-      } catch {
-        // The flag outlives the scan it stopped, so it only counts during one.
-        if (namesLoadRunningRef.current && namesLoadAbortRef.current) return null;
-      }
-    }
-    return null;
-  }, [onMidiMessage]);
+  }, [pauseNameLoading, saveToSlot]);
 
   const loadPresetNames = useCallback(async (): Promise<void> => {
     if (!outputRef.current || !inputRef.current) return;
@@ -1061,31 +1090,30 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     if (!outputRef.current) throw new Error('Not connected');
     const output = outputRef.current;
     const previousSlot = currentSlotRef.current;
+    muteEchoes(4000);
     // Preset-change loads the slot into the device's editing buffer; the
     // save-commit then persists that buffer under the new name. Effect data
     // is untouched because nothing else was edited in between.
-    output.send(SysExCodec.buildPresetChange(slot));
-    await new Promise(r => setTimeout(r, 200));
-    // Gap C experiment (docs §2b): the device ignores the name inside
-    // save-commit, so renames don't persist. Behind the debug flag, try the
-    // hypothesized single-field name write first; the save-commit then
-    // persists the edit buffer it (hopefully) just changed.
+    if (previousSlot !== slot) {
+      output.send(SysExCodec.buildPresetChange(slot));
+      await wait(200);
+    }
+    // Opt-in experiment (docs §2b): a single-field name write ahead of the save.
     if (isNameWriteEnabled()) {
       output.send(SysExCodec.buildPatchName(name));
-      await new Promise(r => setTimeout(r, 150));
+      await wait(150);
     }
-    output.send(SysExCodec.buildSaveCommit(name, slot));
-    await new Promise(r => setTimeout(r, 300));
-    presetNamesRef.current[slot] = name;
-    setPresetNames([...presetNamesRef.current]);
-    persistNames();
-    setCurrentSlot(slot); currentSlotRef.current = slot;
-    if (previousSlot !== null && previousSlot !== slot) {
-      output.send(SysExCodec.buildPresetChange(previousSlot));
-      await new Promise(r => setTimeout(r, 200));
-      setCurrentSlot(previousSlot); currentSlotRef.current = previousSlot;
+    try {
+      await saveToSlot(name, slot);
+    } finally {
+      if (previousSlot !== null && previousSlot !== slot) {
+        output.send(SysExCodec.buildPresetChange(previousSlot));
+        await wait(200);
+        setCurrentSlot(previousSlot); currentSlotRef.current = previousSlot;
+      }
     }
-  }, [pauseNameLoading, persistNames]);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [pauseNameLoading, saveToSlot]);
 
   // Bulk apply: write the same CTRL assignments and/or patch volume into many
   // saved patches. Per slot this replays the proven renameSlot sequence —
@@ -1102,23 +1130,36 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   const bulkApply = useCallback(async (
     slots: number[],
     options: BulkApplyOptions,
-  ): Promise<{ done: number; cancelled: boolean }> => {
+  ): Promise<BulkApplyResult> => {
     await pauseNameLoading();
     if (!outputRef.current) throw new Error('Not connected');
     const output = outputRef.current;
     const previousSlot = currentSlotRef.current;
     bulkApplyAbortRef.current = false;
+    const failed: number[] = [];
     let done = 0;
 
     try {
       for (const slot of slots) {
         if (bulkApplyAbortRef.current) break;
         setBulkApplyProgress({ done, total: slots.length, slot });
-        // Long enough to cover every frame this iteration sends, so the FX
-        // dispatcher can't mistake device echoes for hardware-initiated edits.
-        suppressFxFor(1200);
+        // The save writes a name as well, so it has to be the slot's own. A
+        // cached name may be stale or missing, which would rename or blank the
+        // patch. If the pedal won't give it, leave the slot alone.
+        const name = await requestSlotName(slot);
+        if (name === null) {
+          failed.push(slot);
+          continue;
+        }
+        muteEchoes(3000);
+        // Selecting the active slot doesn't reload it, and its unsaved edits
+        // would be saved along with the change. Step off it first.
+        if (currentSlotRef.current === slot) {
+          output.send(SysExCodec.buildPresetChange(slot ^ 1));
+          await wait(300);
+        }
         output.send(SysExCodec.buildPresetChange(slot));
-        await new Promise(r => setTimeout(r, 200));
+        await wait(200);
 
         if (options.volume !== undefined) {
           output.send(SysExCodec.buildPatchSetting(0x00, options.volume));
@@ -1135,23 +1176,27 @@ export function useMidiDevice(): UseMidiDeviceReturn {
           }
         }
 
-        // The device ignores the name field in save-commit (docs §2b), so a
-        // cached name is cosmetic; the buffer's own name is what persists.
-        output.send(SysExCodec.buildSaveCommit(presetNamesRef.current[slot] ?? '', slot));
-        await new Promise(r => setTimeout(r, 300));
-        done++;
+        try {
+          await saveToSlot(name, slot);
+          done++;
+        } catch (err) {
+          console.warn(`[GP-200] bulk apply: ${SysExCodec.slotToLabel(slot)} not confirmed`, err);
+          failed.push(slot);
+        }
         setBulkApplyProgress({ done, total: slots.length, slot });
       }
     } finally {
       setBulkApplyProgress(null);
       if (previousSlot !== null) {
+        muteEchoes(2000);
         output.send(SysExCodec.buildPresetChange(previousSlot));
-        await new Promise(r => setTimeout(r, 200));
+        await wait(200);
         setCurrentSlot(previousSlot); currentSlotRef.current = previousSlot;
       }
     }
-    return { done, cancelled: bulkApplyAbortRef.current };
-  }, [pauseNameLoading, suppressFxFor]);
+    return { done, cancelled: bulkApplyAbortRef.current, failed };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [pauseNameLoading, requestSlotName, saveToSlot]);
 
   // All send* helpers + device-callback setters come from useMidiSend (see
   // the top of the hook where `send` is instantiated). The return value at

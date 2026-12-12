@@ -661,14 +661,17 @@ export const SysExCodec = {
 
   buildSaveCommit(presetName: string, slot: number): Uint8Array {
     // CMD=0x12, sub=0x18, 62 bytes, nibble-encoded "save to slot" commit
-    // From captures 100548 + 101538: sent after live edits or write chunks to persist
-    // Decoded payload: [0:3]=03 20 14, [4]=sub-slot (A=0,B=1,C=2,D=3), [8:24]=name
-    // Confirmed: capture 121732 slot 1B has decoded[4]=0x01, slot 1A has decoded[4]=0x00
+    // From captures 100548 + 101538: sent after live edits to persist the edit buffer.
+    // One record: [0:2]=type 0x2003, [2:4]=length 20, [4:6]=absolute slot 0-255,
+    // [6:8]=0x005A, [8:24]=name.
     const decoded = new Uint8Array(24);
     decoded[0] = 0x03;
     decoded[1] = 0x20;
     decoded[2] = 0x14;
-    decoded[4] = slot;  // full absolute slot number (0-255), nibble-encoded by caller
+    decoded[4] = slot;
+    // With zero here the pedal accepts the message but never stores the patch.
+    // 0x5A is what the official editor sends; found by klynam on fw 1.8.0 (#9).
+    decoded[6] = 0x5A;
     // [8:24] = preset name (16 bytes, null-terminated; same as .prst format)
     for (let i = 0; i < 16 && i < presetName.length; i++) {
       decoded[8 + i] = presetName.charCodeAt(i);

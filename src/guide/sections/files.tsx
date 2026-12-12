@@ -18,7 +18,8 @@ export function FilesBody() {
         handles files: <strong>IMPORT .PRST</strong> accepts native GP-200{' '}
         <code>.prst</code> presets, and <strong>EXPORT .PRST</strong> names the
         current patch and downloads it as a <code>.prst</code>. Importing while
-        connected also previews the patch live on the device.
+        connected also sends the patch to the device and saves it over the patch
+        the pedal is on, so it asks first.
       </p>
 
       <H2>Why the format matters</H2>
