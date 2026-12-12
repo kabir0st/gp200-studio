@@ -1,4 +1,4 @@
-import { H2, List } from '../prose';
+import { A, H2, List } from '../prose';
 
 export function RemoteBody() {
   return (
@@ -34,18 +34,15 @@ export function RemoteBody() {
 
       <H2>Device state</H2>
       <p>
-        Underneath it, a read-only <strong>device state</strong> panel shows what
-        the unit reported when it connected: tuner reference (A4), global EQ
-        values and the drum kit names. It's a readout, not an editor , writing
-        global settings back is still being reverse engineered.
+        Underneath it, a <strong>device state</strong> panel shows what the unit
+        reported when it connected: the tuner reference (A4) and the drum kit
+        names. It is a readout, not an editor. It is pulled once during the
+        connect handshake, so if you change one of these on the hardware you
+        will need to reconnect to see it here.
       </p>
       <p>
-        The honest reason it is read-only: the global-EQ <em>write</em> frame
-        does not appear anywhere in the official editor's binary, and the raw EQ
-        floats have not yet been mapped onto named bands, so the panel shows the
-        values it can prove rather than guessing at labels. It is pulled once
-        during the connect handshake, so if you change a global setting on the
-        hardware you will need to reconnect to see it here.
+        The pedal's Global EQ is not in this panel any more: it has its own
+        editor, see <A href="/guide/global-eq">Global EQ</A>.
       </p>
     </>
   );

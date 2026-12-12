@@ -68,6 +68,12 @@ export function Dialog({
 
   useDialogAnchor(open, placement, overlayRef, panelRef);
 
+  // Callers pass inline onClose functions; if the effect below depended on them it would
+  // re-run on every parent render and pull focus back to the first control while a
+  // slider or field inside the dialog is being used.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
     previouslyFocused.current = document.activeElement as HTMLElement | null;
@@ -77,7 +83,7 @@ export function Dialog({
 
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key !== 'Tab' || !panel) return;
@@ -99,7 +105,7 @@ export function Dialog({
       document.removeEventListener('keydown', onKeyDown);
       previouslyFocused.current?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   // Lock background page scroll while open so wheel/touch stays inside the modal.
   // The page scroller is <html>, so lock it there; compensate for the vanished

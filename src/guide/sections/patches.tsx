@@ -60,16 +60,36 @@ export function PatchesBody() {
         explained on the <A href="/guide/set-lists">Set lists</A> page. The search box also finds patches by the amp or effect they use, and every pedal on the board has a button that shows all patches with the same model.
       </p>
 
-      <H2>User IRs</H2>
+      <H2>User IRs and SnapTones</H2>
       <p>
-        Under the patch list, the <strong>USER IRS</strong> list shows the names
-        of the pedal&apos;s 20 User IR slots (the cabinet impulse responses you
-        can load yourself), read when you connect. The pedal&apos;s own SnapTone
-        names are listed after them and cannot be changed. Press{' '}
+        Under the patch list, the <strong>USER IRS &amp; SNAPTONES</strong>{' '}
+        button opens two lists read fresh from the pedal: the 20{' '}
+        <strong>User IRs</strong> (the cabinet impulse responses you can load
+        yourself) and the 10 <strong>SnapTones</strong>, split into AMP 1-5 and
+        DST 1-5. A slot that was never filled is marked <em>empty</em>. Press{' '}
+        <strong>Refresh</strong> to read the lists again. Press{' '}
         <strong>Load IR from WAV…</strong> to put a WAV file into one of the 20
-        slots; the{' '}
+        User IR slots; the{' '}
         <A href="/guide/load-ir-from-wav">Load IR from WAV</A> page explains it
         step by step.
+      </p>
+      <p>
+        To rename one, press <strong>Rename</strong> on its row, type the new
+        name and press Enter or <strong>Save</strong> (Esc or{' '}
+        <strong>Cancel</strong> keeps the old name). Names are plain letters,
+        numbers and basic symbols, up to 15 characters; anything else is left
+        out. Only the name is sent: nothing else about the slot is
+        touched, and patches that use the slot keep working. Empty slots cannot be renamed,
+        and there is no way to delete a slot here.
+      </p>
+      <p>
+        After saving, the app asks the pedal for the name again and tells you
+        what it found. &quot;Read back from the pedal&quot; means the pedal
+        reports the new name. &quot;Could not be confirmed&quot; means the name was sent
+        but the pedal did not answer when asked, so look at the pedal or press{' '}
+        <strong>Refresh</strong> to see whether it took. The new name then shows
+        in the CAB, AMP and DST effect lists, on the pedals in your chain and in
+        the patch filters.
       </p>
 
       <H2>Match loudness</H2>

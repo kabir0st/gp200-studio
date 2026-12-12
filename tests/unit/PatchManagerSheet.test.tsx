@@ -41,6 +41,8 @@ function renderSheet(overrides: Partial<Parameters<typeof PatchManagerSheet>[0]>
     onExportRequest: vi.fn(),
     userIrNames: [] as string[],
     onReadUserIrSlots: vi.fn().mockResolvedValue([]),
+    onReadSnapToneSlots: vi.fn().mockResolvedValue([]),
+    onRenameToneSlot: vi.fn(),
     onUploadUserIr: vi.fn(),
     ...overrides,
   };
@@ -209,26 +211,26 @@ describe('PatchManagerSheet', () => {
     expect(props.onExportRequest).toHaveBeenCalled();
   });
 
-  it('lists User-IR slots behind a collapsible toggle when connected', () => {
-    renderSheet({ userIrNames: ['My 4x12', 'User IR', 'User IR'] });
-    const toggle = screen.getByText(/USER IRS \(3\)/);
+  it('keeps the User IR and SnapTone lists behind a collapsible toggle, read when opened', async () => {
+    const { props } = renderSheet({
+      userIrNames: ['My 4x12', 'User IR', 'User IR'],
+      onReadUserIrSlots: vi.fn().mockResolvedValue(
+        Array.from({ length: 20 }, (_, slot) => ({
+          slot, name: slot === 0 ? 'My 4x12' : 'User IR', flag: slot === 0 ? 0 : 1, empty: slot !== 0,
+        })),
+      ),
+      onReadSnapToneSlots: vi.fn().mockResolvedValue(
+        Array.from({ length: 10 }, (_, slot) => ({ slot, name: 'SnapTone', filled: false })),
+      ),
+    });
     expect(screen.queryByText('My 4x12')).toBeNull();
-    fireEvent.click(toggle);
-    expect(screen.getByText('My 4x12')).toBeTruthy();
-    expect(screen.getAllByText('User IR')).toHaveLength(2);
-  });
-
-  it('splits the 30 names into 20 User IRs and 10 read-only SnapTones', () => {
-    const names = [
-      ...Array.from({ length: 20 }, (_, i) => `IR ${i + 1}`),
-      ...Array.from({ length: 10 }, (_, i) => `Snap ${i + 1}`),
-    ];
-    renderSheet({ userIrNames: names });
-    fireEvent.click(screen.getByText(/USER IRS \(20\)/));
-    expect(screen.getByText(/SNAPTONES \(10\)/)).toBeTruthy();
-    expect(within(screen.getByLabelText('User IRs')).getAllByRole('listitem')).toHaveLength(20);
-    expect(within(screen.getByLabelText('SnapTones')).getByText('Snap 10')).toBeTruthy();
-    expect(within(screen.getByLabelText('User IRs')).queryByText('Snap 1')).toBeNull();
+    expect(props.onReadUserIrSlots).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /USER IRS & SNAPTONES/ }));
+    expect(await screen.findByText('My 4x12')).toBeTruthy();
+    expect(props.onReadSnapToneSlots).toHaveBeenCalled();
+    expect(screen.getByText(/User IRs \(20\)/)).toBeTruthy();
+    expect(screen.getByText(/SnapTones \(10\)/)).toBeTruthy();
+    expect(within(screen.getByLabelText('User IR slots')).getAllByRole('listitem')).toHaveLength(20);
   });
 
   it('opens the IR loader from its button, and only when connected', async () => {
@@ -241,11 +243,17 @@ describe('PatchManagerSheet', () => {
     expect(screen.queryByRole('button', { name: /Load IR from WAV/ })).toBeNull();
   });
 
+  it('still shows the Load IR button next to the lists toggle', () => {
+    renderSheet({ userIrNames: ['A'] });
+    expect(screen.getByRole('button', { name: /Load IR from WAV/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /USER IRS & SNAPTONES/ })).toBeTruthy();
+  });
+
   it('hides the User-IR section offline and when the sweep returned nothing', () => {
     renderSheet({ userIrNames: [] });
-    expect(screen.queryByText(/USER IRS/)).toBeNull();
+    expect(screen.queryByText(/USER IRS & SNAPTONES/)).toBeNull();
     renderSheet({ connected: false, userIrNames: ['User IR'] });
-    expect(screen.queryByText(/USER IRS/)).toBeNull();
+    expect(screen.queryByText(/USER IRS & SNAPTONES/)).toBeNull();
   });
 
   it('shows bulk progress with a cancel control', () => {

@@ -1039,6 +1039,30 @@ export const SysExCodec = {
   },
 
   /**
+   * One Global EQ float write (CMD 0x12, TLV 0x1005, 8 data bytes: u16 LE float
+   * index 0..30, two zero bytes, float32 LE value). 38 bytes on the wire; the
+   * pedal echoes it back verbatim. Experimental: format from VLTN-Tone-Studio.
+   */
+  buildGlobalEqWrite(index: number, value: number): Uint8Array {
+    if (!Number.isInteger(index) || index < 0 || index > 30) {
+      throw new RangeError(`Global EQ float index ${index} is not 0..30`);
+    }
+    if (!Number.isFinite(value)) throw new RangeError(`Global EQ value ${value} is not a finite number`);
+    const record = new Uint8Array(12);
+    const view = new DataView(record.buffer);
+    view.setUint16(0, 0x1005, true);
+    view.setUint16(2, 8, true);
+    view.setUint16(4, index, true);
+    view.setFloat32(8, value, true);
+    return this.buildFrame(0x12, record);
+  },
+
+  /** Global EQ master ON/OFF: global setting 0x1E (TLV 0x1008), value 0/1. Experimental, like the float write. */
+  buildGlobalEqMaster(on: boolean): Uint8Array {
+    return this.buildSettingsWrite({ b14: 0x08, b21: 0x01, b22: 0x0E, b26: on ? 1 : 0 });
+  },
+
+  /**
    * One footswitch-table write (TLV 0x100F: u16 LE mode, u8 record, u8 func),
    * carried by the settings-write frame. Mode is the byte at [21]/[22]
    * (0 Patch, 1 Stomp, 2 User), record at [25]/[26] (0..15 = (fs-1)*2 + hold,

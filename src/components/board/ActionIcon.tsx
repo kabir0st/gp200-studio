@@ -97,6 +97,11 @@ const ACTIONS: Record<string, ActionSpec> = {
     d: '<rect x="5" y="2.4" width="6" height="11.2" rx="1.6" /><circle cx="8" cy="5.2" r="0.9" /><path d="M6.6 8.2h2.8M6.6 10.6h2.8" />',
     color: '#8a2f6f',
   },
+  // Global EQ: three sliders with their knobs at different heights
+  geq: {
+    d: '<path d="M3.5 2.6v10.8M8 2.6v10.8M12.5 2.6v10.8" /><circle cx="3.5" cy="9.4" r="1.3" /><circle cx="8" cy="5.2" r="1.3" /><circle cx="12.5" cy="8.2" r="1.3" />',
+    color: '#2f7a55',
+  },
   // chassis sound on: speaker cone with radiating waves
   sound: {
     d: '<path d="M8.2 2.9 4.9 5.7H2.5v4.6h2.4l3.3 2.8z" /><path d="M10.9 6.1a2.7 2.7 0 0 1 0 3.8" /><path d="M12.9 4.1a5.5 5.5 0 0 1 0 7.8" />',

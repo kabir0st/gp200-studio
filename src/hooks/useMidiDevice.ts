@@ -1,5 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { SysExCodec, type DeviceStateDump } from '@/core/SysExCodec';
+import { parseGlobalEqFrame } from '@/core/globalEq';
+import { useGlobalEq, type UseGlobalEqReturn } from '@/hooks/useGlobalEq';
 import { decodeControlChange } from '@/core/midiControlMap';
 import {
   isAssignmentDumpEnabled,
@@ -35,13 +37,22 @@ import {
 import { fsActionLabel } from '@/core/deviceSettings';
 import {
   USER_IR_SLOTS,
-  buildIrNameQuery,
   buildUserIrFrames,
-  parseIrNameReply,
   parseIrResult,
   sanitizeIrName,
 } from '@/core/userIr';
+import {
+  SNAPTONE_SLOTS,
+  buildToneNameQuery,
+  buildToneRenameFrame,
+  isToneSlotEmpty,
+  parseToneNameReply,
+  toneSlotCount,
+  type ToneKind,
+  type ToneSlot,
+} from '@/core/toneSlots';
 import type {
+  ToneRenameResult,
   UserIrSlotInfo,
   UserIrUploadOptions,
   UserIrUploadResult,
@@ -60,7 +71,6 @@ import {
   type SnapToneUploadOptions,
   type SnapToneUploadResult,
 } from '@/core/snaptoneDevice';
-import { SNAPTONE_SLOTS, type ToneSlot } from '@/core/toneSlots';
 import { useMidiSend } from './useMidiSend';
 
 const READ_TIMEOUT_MS = 3000;
@@ -83,6 +93,8 @@ const FS_READ_ATTEMPTS = 2;
 /** User IR name query: how long to wait for the reply, and tries per slot. */
 const IR_NAME_TIMEOUT_MS = 600;
 const IR_NAME_ATTEMPTS = 2;
+/** After a rename, wait this long before reading the name back (the pedal may not answer the rename itself). */
+const TONE_RENAME_GAP_MS = 200;
 /** Gap between the upload's frames (GP-200, 2026-12: 10 ms works, 35 frames in about 0.4 s). */
 const IR_FRAME_GAP_MS = 10;
 /** The pedal confirms about 200 ms after the last frame; give it this long. */
@@ -99,12 +111,14 @@ function firstRecordType(data: Uint8Array): number | null {
   return head[0] | (head[1] << 8);
 }
 
-/** The pedal's answers to the User IR name query (0x1009) and upload (0x100B). */
+/** The pedal's answers to the User IR / SnapTone name queries (0x1009, 0x1012), the upload result (0x100B), and any echo of a rename (0x100C, 0x1015). */
 function isUserIrReply(data: Uint8Array): boolean {
-  if (data[8] !== 0x12 || (data[9] !== 0x1C && data[9] !== 0x0C)) return false;
+  if (data[8] !== 0x12) return false;
   const type = firstRecordType(data);
-  // 0x1012 / 0x1014 are the SnapTone name reply and upload result (same shapes).
-  return type === 0x1009 || type === 0x100B || type === 0x1012 || type === 0x1014;
+  if (type === 0x100C || type === 0x1015) return true;
+  if (data[9] !== 0x1C && data[9] !== 0x0C) return false;
+  // 0x1014 is the SnapTone upload result.
+  return type === 0x1009 || type === 0x1012 || type === 0x100B || type === 0x1014;
 }
 
 function isSysEx(data: Uint8Array, cmd: number, sub: number): boolean {
@@ -260,6 +274,8 @@ export interface UseMidiDeviceReturn {
    *  floats, drum style-group names, raw TLV records). Null until the
    *  handshake completes; see DeviceStateDump for per-field caveats. */
   deviceState: DeviceStateDump | null;
+  /** The pedal's Global EQ: read, edit, confirm by read-back. */
+  globalEq: UseGlobalEqReturn;
 
   connect: () => Promise<void>;
   disconnect: () => void;
@@ -317,6 +333,13 @@ export interface UseMidiDeviceReturn {
    *  Keeps userIrNames[0..19] in step. Throws while a patch write, a footswitch
    *  operation or an IR upload is running. */
   readUserIrSlots: () => Promise<UserIrSlotInfo[]>;
+  /** Same for the 10 SnapTone slots (0-4 AMP bank, 5-9 DST bank); keeps userIrNames[20..29] in step. */
+  readSnapToneSlots: () => Promise<ToneSlot[]>;
+  /** Rename a filled User IR or SnapTone slot. Only the name is sent; the name is
+   *  read back (the new name must match). Never throws
+   *  for a pedal problem: the result says what happened, in words for the player.
+   *  Refused (status 'failed', nothing sent) while anything else is writing. */
+  renameToneSlot: (kind: ToneKind, slot: number, name: string) => Promise<ToneRenameResult>;
   /** Load a 1024-sample IR into a User IR slot (0..19), confirm the pedal
    *  stored it and read its name back. Never throws for a pedal problem: the
    *  result says what happened, in words for the player. Aborting the signal
@@ -328,9 +351,6 @@ export interface UseMidiDeviceReturn {
     samples: Int32Array,
     options?: UserIrUploadOptions,
   ) => Promise<UserIrUploadResult>;
-  /** feature 9 owns this; take its version on merge. Names of the 10 SnapTone
-   *  slots (0x1012 query, one per slot). Throws an Error with a plain message. */
-  readSnapToneSlots: () => Promise<ToneSlot[]>;
   /** Send a GP-200 SnapTone blob (0x1288 bytes) to a SnapTone slot (0..9),
    *  wait for the pedal's 0x1014 result and read the name back. Never throws
    *  for a pedal problem; refuses (status 'failed', nothing sent) a bad blob,
@@ -521,7 +541,10 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   const fsBusyRef = useRef(false);
   // One User IR upload or slot read at a time, likewise.
   const irBusyRef = useRef(false);
+  // Set by useGlobalEq: gets each Global EQ float frame the pedal sends.
+  const globalEqFrameRef = useRef<((index: number, value: number) => void) | null>(null);
   const irReadRef = useRef<Promise<UserIrSlotInfo[]> | null>(null);
+  const snapReadRef = useRef<Promise<ToneSlot[]> | null>(null);
   const fsReadRef = useRef<Promise<FsTables> | null>(null);
   // localStorage cache key for this device's slot names (deviceType + port name),
   // computed during the handshake. null until connected / storage unavailable.
@@ -587,6 +610,12 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     // 0x0C) and lengths look like an assignment answer and an effect-change
     // frame. They are read by readUserIrSlots / uploadUserIr, nothing else.
     if (isUserIrReply(data)) return;
+    // A Global EQ float frame has the size and sub byte of an effect change below; it is not one.
+    const eqFrame = parseGlobalEqFrame(data);
+    if (eqFrame) {
+      globalEqFrameRef.current?.(eqFrame.index, eqFrame.value);
+      return;
+    }
     let handled = false;
     // Real-time hardware controls arrive (per current hypothesis) as standard
     // Control Change messages, NOT SysEx, so they must be routed BEFORE the
@@ -963,6 +992,12 @@ export function useMidiDevice(): UseMidiDeviceReturn {
       }
     }
   }, []);
+
+  const globalEq = useGlobalEq({
+    deviceState, inputRef, outputRef, onMidiMessage, collectChunks, pauseNameLoading,
+    suppressFxFor, patchWritesRef, fsBusyRef, irBusyRef, setDeviceState,
+    frameRef: globalEqFrameRef,
+  });
 
   const pullPreset = useCallback(async (slot: number): Promise<GP200Preset> => {
     await pauseNameLoading();
@@ -1557,7 +1592,9 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   // reply is a patch frame, so both are read with their own input handler.
 
   /** One name read, retried once. Callers hold irBusyRef. null = no answer. */
-  const readIrName = useCallback(async (slot: number): Promise<{ name: string; flag: number } | null> => {
+  const readIrName = useCallback(async (
+    slot: number, kind: ToneKind = 'ir',
+  ): Promise<{ name: string; flag: number } | null> => {
     for (let attempt = 0; attempt < IR_NAME_ATTEMPTS; attempt++) {
       const input = inputRef.current;
       const output = outputRef.current;
@@ -1565,13 +1602,13 @@ export function useMidiDevice(): UseMidiDeviceReturn {
       try {
         const reply = waitForResponse(
           input,
-          (d) => d[8] === 0x12 && d[9] === 0x1C && parseIrNameReply(d)?.slot === slot,
+          (d) => d[8] === 0x12 && d[9] === 0x1C && parseToneNameReply(kind, d)?.slot === slot,
           IR_NAME_TIMEOUT_MS,
           onMidiMessage,
         );
         reply.catch(() => undefined); // a failed send must not leave this unhandled
-        output.send(buildIrNameQuery(slot));
-        const parsed = parseIrNameReply(await reply);
+        output.send(buildToneNameQuery(kind, slot));
+        const parsed = parseToneNameReply(kind, await reply);
         if (parsed) return { name: parsed.name, flag: parsed.flag };
       } catch {
         // no answer; try once more
@@ -1581,19 +1618,23 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     return null;
   }, [onMidiMessage]);
 
-  /** Show `names` (slot -> name) in userIrNames[0..19], leaving the rest alone. */
-  const setIrNames = useCallback((names: Map<number, string>) => {
+  /** Show `names` (slot -> name) in userIrNames[0..19] (User IRs) or [20..29] (SnapTones), leaving the rest alone. */
+  const setIrNames = useCallback((names: Map<number, string>, kind: ToneKind = 'ir') => {
     setUserIrNames((prev) => {
       const next = [...prev];
-      while (next.length < USER_IR_SLOTS) next.push('User IR');
-      for (const [slot, name] of names) next[slot] = name;
+      while (next.length < (kind === 'ir' ? USER_IR_SLOTS : USER_IR_SLOTS + SNAPTONE_SLOTS)) {
+        next.push(next.length < USER_IR_SLOTS ? 'User IR' : 'SnapTone');
+      }
+      const base = kind === 'ir' ? 0 : USER_IR_SLOTS;
+      for (const [slot, name] of names) next[base + slot] = name;
       return next;
     });
   }, []);
 
-  const readUserIrSlotsNow = useCallback(async (): Promise<UserIrSlotInfo[]> => {
+  const readToneSlotsNow = useCallback(async (kind: ToneKind): Promise<UserIrSlotInfo[]> => {
+    const what = kind === 'ir' ? 'User IR' : 'SnapTone';
     if (!inputRef.current || !outputRef.current) throw new Error('The pedal is not connected.');
-    if (irBusyRef.current) throw new Error('A User IR is already being read or loaded.');
+    if (irBusyRef.current) throw new Error(`A ${what} is already being read or loaded.`);
     if (fsBusyRef.current) {
       throw new Error('A footswitch change is in progress. Try again once it has finished.');
     }
@@ -1605,13 +1646,13 @@ export function useMidiDevice(): UseMidiDeviceReturn {
       return await trackPatchWrite(async () => {
         await pauseNameLoading();
         const slots: UserIrSlotInfo[] = [];
-        for (let slot = 0; slot < USER_IR_SLOTS; slot++) {
-          const read = await readIrName(slot);
-          if (!read) throw new Error('The pedal did not answer when asked for its User IR names.');
-          slots.push({ slot, name: read.name, flag: read.flag, empty: read.flag === 1 });
+        for (let slot = 0; slot < toneSlotCount(kind); slot++) {
+          const read = await readIrName(slot, kind);
+          if (!read) throw new Error(`The pedal did not answer when asked for its ${what} names.`);
+          slots.push({ slot, name: read.name, flag: read.flag, empty: isToneSlotEmpty(kind, read.flag) });
           await wait(READ_GAP_MS);
         }
-        setIrNames(new Map(slots.map((info) => [info.slot, info.name])));
+        setIrNames(new Map(slots.map((info) => [info.slot, info.name])), kind);
         return slots;
       });
     } finally {
@@ -1623,12 +1664,103 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     // Callers that ask while a read is running (React's dev double mount, a retry
     // click) share it instead of being refused.
     if (irReadRef.current) return irReadRef.current;
-    const run = readUserIrSlotsNow();
+    const run = readToneSlotsNow('ir');
     irReadRef.current = run;
     const clear = () => { if (irReadRef.current === run) irReadRef.current = null; };
     run.then(clear, clear);
     return run;
-  }, [readUserIrSlotsNow]);
+  }, [readToneSlotsNow]);
+
+  const readSnapToneSlots = useCallback((): Promise<ToneSlot[]> => {
+    if (snapReadRef.current) return snapReadRef.current;
+    const run = readToneSlotsNow('snaptone').then((infos) => (
+      infos.map((info) => ({ slot: info.slot, name: info.name, filled: !info.empty }))
+    ));
+    snapReadRef.current = run;
+    const clear = () => { if (snapReadRef.current === run) snapReadRef.current = null; };
+    run.then(clear, clear);
+    return run;
+  }, [readToneSlotsNow]);
+
+  const renameToneSlot = useCallback(async (
+    kind: ToneKind, slot: number, name: string,
+  ): Promise<ToneRenameResult> => {
+    const where = kind === 'ir'
+      ? `User IR slot ${slot + 1}`
+      : `SnapTone ${slot < 5 ? 'AMP' : 'DST'} ${(slot % 5) + 1}`;
+    const result = (
+      status: ToneRenameResult['status'], message: string,
+      nameNow: string | null, nameBefore: string | null,
+    ): ToneRenameResult => ({ status, message, nameNow, nameBefore });
+    const refuse = (message: string) => result('failed', message, null, null);
+    const sentName = sanitizeIrName(name);
+    if (!inputRef.current || !outputRef.current) {
+      return refuse('The pedal is not connected, so nothing was sent.');
+    }
+    if (!Number.isInteger(slot) || slot < 0 || slot >= toneSlotCount(kind)) {
+      return refuse(`There is no such slot (${slot + 1}). Nothing was sent.`);
+    }
+    if (!sentName) {
+      return refuse('The name is empty. Use plain letters and numbers, up to 15 characters. Nothing was sent.');
+    }
+    if (irBusyRef.current) return refuse('Another User IR or SnapTone is still being read or loaded, so nothing was sent.');
+    if (fsBusyRef.current) return refuse('A footswitch change is in progress, so nothing was sent. Try again once it has finished.');
+    if (patchWritesRef.current > 0) {
+      return refuse('A patch is being written to the pedal, so nothing was sent. Try again once it has finished.');
+    }
+    irBusyRef.current = true;
+    let nameBefore: string | null = null;
+    try {
+      return await trackPatchWrite(async () => {
+        await pauseNameLoading();
+        const output = outputRef.current;
+        if (!output) return refuse('The pedal is not connected, so nothing was sent.');
+
+        const before = await readIrName(slot, kind);
+        if (!before) {
+          return refuse(`The pedal did not answer when asked what ${where} holds, so nothing was sent.`);
+        }
+        nameBefore = before.name;
+        if (isToneSlotEmpty(kind, before.flag)) {
+          return result('failed', `${where} is empty, so it cannot be renamed. Nothing was sent.`, before.name, before.name);
+        }
+        if (before.name === sentName) {
+          return result('done', `${where} is already called "${sentName}". Nothing was sent.`, before.name, before.name);
+        }
+
+        suppressFxFor(TONE_RENAME_GAP_MS + 2 * IR_NAME_TIMEOUT_MS);
+        output.send(buildToneRenameFrame(kind, slot, sentName));
+        await wait(TONE_RENAME_GAP_MS);
+
+        const after = await readIrName(slot, kind);
+        if (!after) {
+          setIrNames(new Map([[slot, sentName]]), kind);
+          return result('done-unchecked',
+            `The new name "${sentName}" was sent to ${where}, but the pedal did not answer when asked, so it could not be confirmed.`,
+            null, nameBefore);
+        }
+        setIrNames(new Map([[slot, after.name]]), kind);
+        if (after.name === sentName) {
+          return result('done', `${where} is now "${after.name}" (read back from the pedal).`, after.name, nameBefore);
+        }
+        if (after.name === nameBefore) {
+          return result('failed',
+            `The pedal did not take the new name: ${where} still reads "${after.name}".`,
+            after.name, nameBefore);
+        }
+        return result('failed',
+          `The pedal stored a different name: ${where} reads "${after.name}" instead of "${sentName}".`,
+          after.name, nameBefore);
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      return result('failed', `Renaming failed (${reason}). ${where} may be unchanged.`, null, nameBefore);
+    } finally {
+      irBusyRef.current = false;
+    }
+    // suppressFxFor is a plain function over a stable ref, like muteEchoes' use.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [pauseNameLoading, readIrName, setIrNames, trackPatchWrite]);
 
   const uploadUserIr = useCallback(async (
     slot: number,
@@ -1818,27 +1950,6 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     return null;
   };
 
-  // feature 9 owns readSnapToneSlots; take its version on merge.
-  const readSnapToneSlots = useCallback(async (): Promise<ToneSlot[]> => {
-    const busy = busyReason();
-    if (busy) throw new Error(busy);
-    irBusyRef.current = true;
-    try {
-      return await trackPatchWrite(async () => {
-        await pauseNameLoading();
-        const slots: ToneSlot[] = [];
-        for (let slot = 0; slot < SNAPTONE_SLOTS; slot++) {
-          const read = await readSnapName(slot);
-          if (!read) throw new Error('The pedal did not answer when asked for its SnapTone names.');
-          slots.push({ slot, name: read.name, filled: read.flag !== 1 });
-          await wait(READ_GAP_MS);
-        }
-        return slots;
-      });
-    } finally {
-      irBusyRef.current = false;
-    }
-  }, [pauseNameLoading, readSnapName, trackPatchWrite]);
 
   const uploadSnapTone = useCallback(async (
     slot: number,
@@ -1928,7 +2039,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   return {
     status, handshakeStep, errorMessage, deviceName, currentSlot, presetNames, slotGear, namesLoadProgress,
     namesSyncing,
-    deviceInfo, currentPreset, userIrNames, deviceState,
+    deviceInfo, currentPreset, userIrNames, deviceState, globalEq,
     connect, disconnect, loadPresetNames, syncPresetNames, refreshNames,
     pullPreset, readPatch, pushPreset, writePresetToSlot, saveToSlot, renameSlot,
     bulkApply, bulkApplyProgress, cancelBulkApply,
@@ -1951,8 +2062,9 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     readFootswitchTables,
     writeFootswitchChanges,
     readUserIrSlots,
-    uploadUserIr,
     readSnapToneSlots,
+    renameToneSlot,
+    uploadUserIr,
     uploadSnapTone,
     sendFsTarget: send.sendFsTarget,
     sendFsCombo: send.sendFsCombo,

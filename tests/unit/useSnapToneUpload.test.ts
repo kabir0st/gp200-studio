@@ -61,10 +61,10 @@ function someBlob(seed = 1): Uint8Array {
 describe('readSnapToneSlots', () => {
   it('reads all 10 slots, flagging the ones never loaded', async () => {
     const { pedal, device } = await connected();
-    pedal.snapToneSlots[4] = { name: 'Plexi Lead', flag: 0 };
+    pedal.snapToneSlots[4] = { name: 'Plexi Lead', flag: 0, sum: 0 };
     const slots = await settle(() => device.current.readSnapToneSlots());
     expect(slots).toHaveLength(10);
-    expect(slots[0]).toEqual({ slot: 0, name: 'SnapTone', filled: false });
+    expect(slots[0]).toEqual({ slot: 0, name: '', filled: false });
     expect(slots[4]).toEqual({ slot: 4, name: 'Plexi Lead', filled: true });
     expect(pedal.snapToneNameQueries).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
@@ -86,9 +86,9 @@ describe('uploadSnapTone', () => {
     }));
     expect(result.status).toBe('done');
     expect(result.message).toBe('Sent to slot 8 as "Plexi NAM".');
-    expect(result.nameBefore).toBe('SnapTone');
+    expect(result.nameBefore).toBe('');
     expect(result.nameNow).toBe('Plexi NAM');
-    expect(pedal.snapToneSlots[7]).toEqual({ name: 'Plexi NAM', flag: 0 });
+    expect(pedal.snapToneSlots[7]).toMatchObject({ name: 'Plexi NAM', flag: 0 });
     expect(Array.from(pedal.snapToneBlobs[7].subarray(0, blob.length))).toEqual(Array.from(blob));
     expect(pedal.snapToneUploads).toEqual([{ slot: 7, name: 'Plexi NAM', accepted: true }]);
     expect(progress).toHaveLength(69);
@@ -118,13 +118,13 @@ describe('uploadSnapTone', () => {
     const result = await settle(() => device.current.uploadSnapTone(4, 'Nope', someBlob()));
     expect(result.status).toBe('failed');
     expect(result.message).toContain('refused the SnapTone (code 2)');
-    expect(result.message).toContain('"SnapTone"');
-    expect(pedal.snapToneSlots[4].name).toBe('SnapTone');
+    expect(result.message).toContain('may be unchanged');
+    expect(pedal.snapToneSlots[4].name).toBe('');
   });
 
   it('fails after waiting when the pedal never answers, leaving the slot alone', async () => {
     const { pedal, device } = await connected({ snapToneFailSlots: [3] });
-    pedal.snapToneSlots[3] = { name: 'Old one', flag: 0 };
+    pedal.snapToneSlots[3] = { name: 'Old one', flag: 0, sum: 0 };
     const started = Date.now();
     const result = await settle(() => device.current.uploadSnapTone(3, 'New one', someBlob()));
     expect(Date.now() - started).toBeGreaterThanOrEqual(8000);
@@ -151,7 +151,7 @@ describe('uploadSnapTone', () => {
 
   it('cancels at frame 10: slot unchanged, and says so', async () => {
     const { pedal, device } = await connected();
-    pedal.snapToneSlots[1] = { name: 'Old name', flag: 0 };
+    pedal.snapToneSlots[1] = { name: 'Old name', flag: 0, sum: 0 };
     const controller = new AbortController();
     const sent: number[] = [];
     const result = await settle(() => device.current.uploadSnapTone(1, 'Replacement', someBlob(), {
@@ -233,7 +233,7 @@ describe('the fake pedal, like the real one, ignores a message with a frame over
     }
     await vi.advanceTimersByTimeAsync(1000);
     expect(pedal.snapToneUploads).toEqual([]);
-    expect(pedal.snapToneSlots[2].name).toBe('SnapTone');
+    expect(pedal.snapToneSlots[2].name).toBe('');
     expect(confirmations).not.toHaveBeenCalled();
   });
 });

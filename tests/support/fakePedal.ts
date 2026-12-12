@@ -47,6 +47,21 @@ import type { GP200Preset } from '@/core/types';
  *    bytes, and a 0x1014 {u16 slot, u16 status} confirmation, status 1 = stored.
  *    These layouts come from VLTN-Tone-Studio's notes; not yet confirmed on a
  *    real pedal.
+ *  - The Global EQ is 31 float32 in the state dump (record 0x1004) and its master
+ *    ON/OFF the u16 at offset 0x3A of record 0x1007. One float is written by a
+ *    0x1005 frame (index, float32), the master by 0x1008 id 0x1E; both are echoed
+ *    verbatim and a turned knob on the pedal sends the same frame unasked. The
+ *    layout and frames come from VLTN-Tone-Studio and have not been seen on this
+ *    pedal yet.
+ *  - The 10 SnapTone slots answer the same query with record 0x1012 and the same
+ *    reply layout (default name "SnapTone", flag 1 = never loaded; the flag rule is
+ *    only confirmed for User IRs). Preset them through `snapToneSlots`.
+ *  - Renaming a User IR (record 0x100c) or SnapTone (0x1015) is one cmd 0x12 frame
+ *    {u16 slot, 2 zero bytes, 16 byte name}. The fake changes only the name (the
+ *    flag too, to 0, if the slot was filled; an empty slot keeps its flag) and
+ *    and never answers the rename itself. THIS RENAME
+ *    BEHAVIOUR IS FROM VLTN-Tone-Studio's protocol notes and is NOT yet confirmed
+ *    on a real pedal.
  *  - Selecting the slot the pedal is already on does not reload it, and
  *    writing the active slot leaves the edit buffer stale.
  */
@@ -85,9 +100,24 @@ export const SEED_FS_TABLES: Record<0 | 1 | 2, number[]> = {
   2: new Array(20).fill(0),
 };
 
-const SNAPTONE_SLOTS = 10;
 const SNAPTONE_FIELD = 0x2000;
+
+/** The manual's defaults in this app's map of the 31 floats (see src/core/globalEq.ts). */
+export function seedGlobalEq(): number[] {
+  const f = new Array<number>(31).fill(0);
+  for (const i of [0, 7, 11, 15, 19, 27]) f[i] = 1;
+  f[1] = 19;
+  [8, 12, 16, 20].forEach((i, n) => { f[i] = [100, 500, 1000, 5000][n]; });
+  for (const i of [2, 9, 13, 17, 21, 29]) f[i] = 0.71;
+  f[3] = 1; f[4] = 20; f[5] = 0.71; f[6] = 0;
+  f[23] = 1; f[24] = 20000; f[25] = 0.71; f[26] = 0;
+  f[28] = 20000;
+  f[30] = 50;
+  return f.map((v) => Math.fround(v));
+}
+
 const IR_SLOTS = 20;
+const SNAPTONE_SLOTS = 10;
 const IR_SAMPLES = 1024;
 /** Decoded bytes per frame of an IR upload. */
 const IR_FRAME_BYTES = 120;
@@ -117,6 +147,12 @@ export interface FakePedalOptions {
   silentSnapToneNameReads?: boolean;
   /** SnapTone slots whose uploads are ignored. */
   snapToneFailSlots?: Iterable<number>;
+  /** Ignore every rename (the name stays as it was). */
+  ignoreRenames?: boolean;
+  /** Never answer a name read once a rename has been received. */
+  silentReadsAfterRename?: boolean;
+  /** The name the pedal stores for a rename (e.g. upper-cased or truncated). */
+  renameStoresAs?: (name: string) => string;
 }
 
 export class FakePedal {
@@ -157,6 +193,19 @@ export class FakePedal {
   readonly garbleFsWrites = new Map<number, number>();
   /** 1-based numbers of the footswitch-mode writes to ignore. */
   readonly dropFsModeWrites = new Set<number>();
+  /** The Global EQ as the pedal holds it: 31 floats (float32 values) and the master switch. */
+  readonly globalEq: number[] = seedGlobalEq();
+  globalEqMaster = true;
+  /** Every Global EQ float write received, in order; applied=false if dropped. */
+  readonly globalEqWrites: { index: number; value: number; applied: boolean }[] = [];
+  /** Every Global EQ master write received (the value sent), in order. */
+  readonly globalEqMasterWrites: { on: boolean; applied: boolean }[] = [];
+  /** 1-based numbers of the Global EQ float writes to ignore (no change, no echo). */
+  readonly dropGlobalEqWrites = new Set<number>();
+  /** Global EQ float write number -> the value stored instead of the one sent. */
+  readonly garbleGlobalEqWrites = new Map<number, number>();
+  /** Ignore every Global EQ master write. */
+  dropGlobalEqMaster = false;
   /** State dump requests received, answered or not. */
   stateDumpRequests = 0;
   /** Answer this many state dump requests, then go silent; null = always answer. */
@@ -168,14 +217,23 @@ export class FakePedal {
   );
   /** The samples last stored in each User IR slot. */
   readonly irSamples: Int32Array[] = Array.from({ length: IR_SLOTS }, () => new Int32Array(IR_SAMPLES));
+  /** The 10 SnapTone slots: name, flag (1 = never loaded) and the data sum of the slot. */
+  readonly snapToneSlots: { name: string; flag: number; sum: number }[] = Array.from(
+    { length: SNAPTONE_SLOTS }, () => ({ name: '', flag: 1, sum: 0 }),
+  );
+  /** The data sum each User IR slot reports (set by an upload; presettable in tests). */
+  readonly irSums: number[] = Array.from({ length: IR_SLOTS }, () => 0);
+  /** SnapTone slots asked for their name, in order, answered or not. */
+  readonly snapToneNameQueries: number[] = [];
+  /** Renames received, in order, applied or not. */
+  readonly toneRenames: { kind: 'ir' | 'snaptone'; slot: number; name: string }[] = [];
+  ignoreRenames: boolean;
+  silentReadsAfterRename: boolean;
+  renameStoresAs?: (name: string) => string;
   /** Slots asked for their name, in order, answered or not. */
   readonly irNameQueries: number[] = [];
   /** Completed User IR uploads received, accepted or not. */
   readonly irUploads: { slot: number; name: string; accepted: boolean }[] = [];
-  /** The 10 SnapTone slots: name, and the flag (1 = never loaded). */
-  readonly snapToneSlots: { name: string; flag: number }[] = Array.from(
-    { length: SNAPTONE_SLOTS }, () => ({ name: 'SnapTone', flag: 1 }),
-  );
   /** The blob last stored in each SnapTone slot (8192 byte field). */
   readonly snapToneBlobs: Uint8Array[] = Array.from({ length: SNAPTONE_SLOTS }, () => new Uint8Array(SNAPTONE_FIELD));
   /** Slots asked for their SnapTone name, in order, answered or not. */
@@ -208,6 +266,9 @@ export class FakePedal {
     this.silentSnapToneResult = options.silentSnapToneResult ?? false;
     this.silentSnapToneNameReads = options.silentSnapToneNameReads ?? false;
     this.snapToneFailSlots = new Set(options.snapToneFailSlots ?? []);
+    this.ignoreRenames = options.ignoreRenames ?? false;
+    this.silentReadsAfterRename = options.silentReadsAfterRename ?? false;
+    this.renameStoresAs = options.renameStoresAs;
     this.slots = Array.from({ length: 256 }, (_, slot) => (
       dumpOf({ ...createDefaultPreset(), patchName: `Patch ${slot}` }, slot)
     ));
@@ -282,6 +343,10 @@ export class FakePedal {
       this.snapToneNameQuery(data);
       return;
     }
+    if (cmd === 0x12 && single && (type === 0x100C || type === 0x1015)) {
+      this.rename(type === 0x100C ? 'ir' : 'snaptone', data);
+      return;
+    }
     const irFrame = cmd === 0x12 && (this.partial?.ir || (offset === 0 && (type === 0x100A || type === 0x1013)));
     if (irFrame && this.dropIrFrames.has(Math.floor(offset / IR_FRAME_BYTES) + 1)) return;
     // Handshake requests, answered by shape rather than content.
@@ -335,6 +400,7 @@ export class FakePedal {
     const general = new Uint8Array(72);
     general[4] = this.current;
     general[0x30] = this.activeFsMode;
+    general[0x3A] = this.globalEqMaster ? 1 : 0;
     record(0x1007, general);
     for (const [index, name] of [[1, 'Rock'], [2, 'Pop']] as const) {
       const style = new Uint8Array(20);
@@ -342,6 +408,10 @@ export class FakePedal {
       style.set([...name].map((char) => char.charCodeAt(0)), 4);
       record(0x000a, style);
     }
+    const eq = new Uint8Array(124);
+    const eqView = new DataView(eq.buffer);
+    this.globalEq.forEach((value, i) => eqView.setFloat32(4 * i, value, true));
+    record(0x1004, eq);
     for (const mode of [0, 1, 2] as const) {
       const table = new Uint8Array(40);
       table[0] = mode;
@@ -382,6 +452,38 @@ export class FakePedal {
     return false;
   }
 
+  /** A Global EQ float write (0x1005) or master write (0x1008 at word 0x1E). */
+  private globalEqWrite(message: Uint8Array, frame: Uint8Array): boolean {
+    const type = message[0] | (message[1] << 8);
+    if (type === 0x1005 && message.length === 12) {
+      const index = message[4] | (message[5] << 8);
+      const value = new DataView(message.buffer, message.byteOffset, message.byteLength).getFloat32(8, true);
+      const nth = this.globalEqWrites.length + 1;
+      const applied = index < 31 && !this.dropGlobalEqWrites.has(nth);
+      this.globalEqWrites.push({ index, value, applied });
+      if (!applied) return true;
+      this.globalEq[index] = Math.fround(this.garbleGlobalEqWrites.get(nth) ?? value);
+      this.emit([frame]);
+      return true;
+    }
+    if (type === 0x1008 && message[4] === 0x1E && message[5] === 0) {
+      const on = (message[6] | (message[7] << 8)) !== 0;
+      const applied = !this.dropGlobalEqMaster;
+      this.globalEqMasterWrites.push({ on, applied });
+      if (!applied) return true;
+      this.globalEqMaster = on;
+      this.emit([frame]);
+      return true;
+    }
+    return false;
+  }
+
+  /** The player turns a Global EQ knob on the pedal: the value changes and the pedal tells the app. */
+  setGlobalEqOnPedal(index: number, value: number) {
+    this.globalEq[index] = Math.fround(value);
+    this.emit([SysExCodec.buildGlobalEqWrite(index, value)]);
+  }
+
   private act(cmd: number, message: Uint8Array, frame: Uint8Array) {
     const type = message[0] | (message[1] << 8);
     if (cmd === 0x11) {
@@ -414,6 +516,7 @@ export class FakePedal {
       return;
     }
     if (this.footswitchWrite(message, frame)) return;
+    if (this.globalEqWrite(message, frame)) return;
     if (type === 0x1008 && message[4] === 0) {
       this.select(message[6]);
       return;
@@ -425,26 +528,41 @@ export class FakePedal {
     const slot = message[4] | (message[5] << 8);
     this.irNameQueries.push(slot);
     if (this.silentIrNameReads || slot >= IR_SLOTS) return;
+    if (this.silentReadsAfterRename && this.toneRenames.length > 0) return;
     const { name, flag } = this.irSlots[slot];
-    const body = new Uint8Array(24);
-    const view = new DataView(body.buffer);
-    view.setUint16(0, slot, true);
-    view.setUint16(2, flag, true);
-    body.set([...name].slice(0, 15).map((char) => char.charCodeAt(0)), 8);
-    this.emit([this.irRecord(0x1009, body)]);
+    this.emit([this.nameReply(0x1009, slot, flag, this.irSums[slot], name)]);
   }
 
   private snapToneNameQuery(message: Uint8Array) {
     const slot = message[4] | (message[5] << 8);
     this.snapToneNameQueries.push(slot);
-    if (this.silentSnapToneNameReads || slot >= SNAPTONE_SLOTS) return;
-    const { name, flag } = this.snapToneSlots[slot];
+    if (this.silentIrNameReads || this.silentSnapToneNameReads || slot >= SNAPTONE_SLOTS) return;
+    if (this.silentReadsAfterRename && this.toneRenames.length > 0) return;
+    const { name, flag, sum } = this.snapToneSlots[slot];
+    this.emit([this.nameReply(0x1012, slot, flag, sum, name)]);
+  }
+
+  private nameReply(type: number, slot: number, flag: number, sum: number, name: string): Uint8Array {
     const body = new Uint8Array(24);
     const view = new DataView(body.buffer);
     view.setUint16(0, slot, true);
     view.setUint16(2, flag, true);
+    view.setUint32(4, sum >>> 0, true);
     body.set([...name].slice(0, 15).map((char) => char.charCodeAt(0)), 8);
-    this.emit([this.irRecord(0x1012, body)]);
+    return this.irRecord(type, body);
+  }
+
+  /** A rename record {u16 slot, 2 zero bytes, 16 byte name}: only the name changes, and it is never answered. */
+  private rename(kind: 'ir' | 'snaptone', message: Uint8Array) {
+    const slot = message[4] | (message[5] << 8);
+    let name = '';
+    for (let i = 8; i < 24 && message[i] !== 0; i++) name += String.fromCharCode(message[i]);
+    this.toneRenames.push({ kind, slot, name });
+    const table = kind === 'ir' ? this.irSlots : this.snapToneSlots;
+    const entry = table[slot];
+    if (this.ignoreRenames || !entry) return;
+    entry.name = (this.renameStoresAs ? this.renameStoresAs(name) : name).slice(0, 15);
+    if (entry.flag !== 1) entry.flag = 0; // a filled slot stays filled; an empty one keeps its flag
   }
 
   /** A whole 0x1013 message: checked like the real one, then stored and confirmed. */
@@ -461,7 +579,7 @@ export class FakePedal {
     this.snapToneUploads.push({ slot, name, accepted });
     if (!accepted) return;
     if (this.snapToneStatus === 1) {
-      this.snapToneSlots[slot] = { name, flag: 0 };
+      this.snapToneSlots[slot] = { name, flag: 0, sum: sum >>> 0 };
       this.snapToneBlobs[slot] = field.slice();
     }
     if (this.silentSnapToneResult) return;
@@ -493,6 +611,7 @@ export class FakePedal {
     const stored = this.irStatus === 1;
     if (stored) {
       this.irSlots[slot] = { name, flag: 0 };
+      this.irSums[slot] = sum >>> 0;
       this.irSamples[slot] = new Int32Array(IR_SAMPLES).map((_, i) => view.getInt32(28 + 4 * i, true));
     }
     if (this.silentIrResult) return;

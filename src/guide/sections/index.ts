@@ -9,6 +9,7 @@ import { BulkBody } from './bulk';
 import { LooperBody } from './looper';
 import { DrumsBody } from './drums';
 import { RemoteBody } from './remote';
+import { GlobalEqBody } from './globalEq';
 import { PatchesBody } from './patches';
 import { SetListsBody } from './setLists';
 import { IrLoaderBody } from './irLoader';
@@ -38,6 +39,7 @@ export const SECTION_BODIES: Readonly<Record<string, ComponentType>> = {
   'loop-station': LooperBody,
   'drum-machine': DrumsBody,
   'midi-remote': RemoteBody,
+  'global-eq': GlobalEqBody,
   'managing-patches': PatchesBody,
   'set-lists': SetListsBody,
   'load-ir-from-wav': IrLoaderBody,

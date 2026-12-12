@@ -24,6 +24,7 @@ export type PanelId =
   | 'looper'
   | 'drums'
   | 'remote'
+  | 'global_eq'
   | 'patch_manager'
   | 'slot_browser'
   | 'patch_meta';

@@ -14,6 +14,8 @@ import { DrumsPanel } from './DrumsPanel';
 import { DeviceLooperPanel } from './DeviceLooperPanel';
 import { RemotePanel } from './RemotePanel';
 import { DeviceStatePanel } from './DeviceStatePanel';
+import { GlobalEqPanel } from '@/components/GlobalEqPanel';
+import type { UseGlobalEqReturn } from '@/hooks/useGlobalEq';
 import { BulkApplySection } from '@/components/BulkApplySection';
 import type { DeviceStateDump } from '@/core/SysExCodec';
 import type { BulkApplyProgress, BulkApplyRequest, BulkScope } from '@/core/bulkApply';
@@ -145,6 +147,8 @@ export interface PedalBoardProps {
   onCcChannelChange: (channel: number) => void;
   /* connect-time 0x4E state dump (read-only device settings view) */
   deviceState: DeviceStateDump | null;
+  /* the pedal's Global EQ (whole pedal, not part of a patch) */
+  globalEq: UseGlobalEqReturn;
   /* bulk apply (PATCH SETTINGS drawer): CTRL/volume across many patches */
   canCopyCtrl: boolean;
   onBulkApply: (scope: BulkScope, apply: BulkApplyRequest) => void;
@@ -231,6 +235,7 @@ export function PedalBoard({
   drumMachine,
   sendCC,
   deviceState,
+  globalEq,
   canCopyCtrl,
   onBulkApply,
   bulkApplyProgress,
@@ -260,7 +265,7 @@ export function PedalBoard({
   const [hoverSlot, setHoverSlot] = useState<number | null>(null);
   const [pinnedSlot, setPinnedSlot] = useState<number | null>(null);
   const [openDrawer, setOpenDrawer] =
-    useState<'fxloop' | 'patch' | 'looper' | 'drums' | 'remote' | null>(null);
+    useState<'fxloop' | 'patch' | 'looper' | 'drums' | 'remote' | 'global_eq' | null>(null);
   const [pickerSlot, setPickerSlot] = useState<number | null>(null);
   const [patchTab, setPatchTab] = useState<PatchSettingsTab>('exp');
   // Tablet/landscape only (board.css acts on data-chrome inside the tablet
@@ -290,7 +295,7 @@ export function PedalBoard({
   // on a new drawer. Closing (setOpenDrawer(null)) stays direct , only the open
   // is a discovery signal.
   const openPanel = useCallback(
-    (panel: 'fxloop' | 'patch' | 'looper' | 'drums' | 'remote') => {
+    (panel: 'fxloop' | 'patch' | 'looper' | 'drums' | 'remote' | 'global_eq') => {
       setOpenDrawer(panel);
       onPanelOpen(panel);
     },
@@ -424,6 +429,7 @@ export function PedalBoard({
         onOpenLooper={() => openPanel('looper')}
         onOpenDrums={() => openPanel('drums')}
         onOpenRemote={() => openPanel('remote')}
+        onOpenGlobalEq={() => openPanel('global_eq')}
         lightsOn={theme === 'light'}
         lightsFlickering={flickering}
         onToggleLights={handleToggleTheme}
@@ -667,10 +673,18 @@ export function PedalBoard({
             className="font-mono-display text-label text-text-muted uppercase
               tracking-widest mb-2"
           >
-            Device state · read-only
+            Device state
           </p>
           <DeviceStatePanel connected={connected} state={deviceState} />
         </div>
+      </DeckDrawer>
+
+      <DeckDrawer
+        open={openDrawer === 'global_eq'}
+        onClose={() => setOpenDrawer(null)}
+        title="Global EQ"
+      >
+        <GlobalEqPanel connected={connected} eq={globalEq} />
       </DeckDrawer>
 
       {pickerEffect && (
