@@ -27,6 +27,13 @@ export interface BulkApplyProgress {
   slot: number;
 }
 
+export interface BulkApplyResult {
+  done: number;
+  cancelled: boolean;
+  /** Slots left alone or not confirmed, because the pedal didn't answer for them. */
+  failed: number[];
+}
+
 function clampBank(bank: number): number {
   return Math.min(Math.max(Math.round(bank), 1), BANK_COUNT);
 }

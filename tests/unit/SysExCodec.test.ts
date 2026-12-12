@@ -3,6 +3,11 @@ import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { SysExCodec } from '@/core/SysExCodec';
 import { buildDefaultTail } from '@/core/controlRecords';
+import { createDefaultPreset } from '@/core/defaultPreset';
+import { PRSTDecoder } from '@/core/PRSTDecoder';
+import { PRSTEncoder } from '@/core/PRSTEncoder';
+import type { GP200Preset } from '@/core/types';
+import { dumpOf } from '../support/fakePedal';
 
 /** Build a synthetic 1176-byte decoded preset buffer */
 function buildDecodedPreset(name: string, slot: number): Uint8Array {
@@ -254,36 +259,38 @@ describe.skipIf(!HAS_UPLOAD_FIXTURE)('SysExCodec: flash upload (buildUploadImage
     : new Uint8Array();
 
   it('derives a 1184-byte image: 16-byte preamble + file[0x30 .. len-8]', () => {
-    const image = SysExCodec.buildUploadImage(fileBytes);
+    const image = SysExCodec.buildUploadImage(fileBytes, 9);
     expect(image.length).toBe(1184);
     expect(Array.from(image.subarray(0, 16))).toEqual([
-      0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 0xff, 0x00,
-      0x01, 0x00, 0x04, 0x00, 0xff, 0x00, 0xff, 0x00,
+      0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 9, 0x00,
+      0x01, 0x00, 0x04, 0x00, 9, 0x00, 0x00, 0x00,
     ]);
     expect(Array.from(image.subarray(16, 20))).toEqual(
       Array.from(fileBytes.subarray(0x30, 0x34)),
     );
-    expect(Array.from(image.subarray(21))).toEqual(
-      Array.from(fileBytes.subarray(0x35, fileBytes.length - 8)),
-    );
+    const content = fileBytes.slice(0x30, fileBytes.length - 8);
+    content[0x34 - 0x30] = 0xff;
+    content[0x90 - 0x30] = 0xff;
+    expect(Array.from(image.subarray(16))).toEqual(Array.from(content));
   });
 
   it('blanks the in-file slot-mirror byte to 0xFF (capture: FF even for slot 9)', () => {
     expect(fileBytes[0x34]).toBe(0x1b); // fixture is 07-D = slot 27
-    const image = SysExCodec.buildUploadImage(fileBytes);
+    const image = SysExCodec.buildUploadImage(fileBytes, 9);
     expect(image[20]).toBe(0xff);
+    expect(image[112]).toBe(0xff); // and its copy, file 0x90
   });
 
   it('keeps the patch name at image offset 36 (capture-verified position)', () => {
-    const image = SysExCodec.buildUploadImage(fileBytes);
+    const image = SysExCodec.buildUploadImage(fileBytes, 9);
     let name = '';
     for (let i = 36; image[i] !== 0; i++) name += String.fromCharCode(image[i]);
     expect(name).toBe('Scotland Kiss');
   });
 
   it('frames the image as 7 chunks with 183-byte strides and 7-bit offsets', () => {
-    const image = SysExCodec.buildUploadImage(fileBytes);
-    const chunks = SysExCodec.buildUploadChunks(image, 9);
+    const image = SysExCodec.buildUploadImage(fileBytes, 9);
+    const chunks = SysExCodec.buildUploadChunks(image);
     expect(chunks).toHaveLength(7);
     expect(chunks.map((chunk) => chunk.length)).toEqual([380, 380, 380, 380, 380, 380, 186]);
     const offsets = chunks.map((chunk) => chunk[12] * 128 + chunk[11]);
@@ -292,7 +299,7 @@ describe.skipIf(!HAS_UPLOAD_FIXTURE)('SysExCodec: flash upload (buildUploadImage
       expect(Array.from(chunk.subarray(0, 10))).toEqual([
         0xF0, 0x21, 0x25, 0x7E, 0x47, 0x50, 0x2D, 0x32, 0x12, 0x20,
       ]);
-      expect(chunk[10]).toBe(9); // target slot
+      expect(chunk[10]).toBe(9); // with 0x20 above: 1184, the image's length
       expect(chunk[chunk.length - 1]).toBe(0xF7);
       const payload = Array.from(chunk.subarray(13, chunk.length - 1));
       expect(payload.every((nibble) => nibble < 0x10)).toBe(true);
@@ -300,14 +307,54 @@ describe.skipIf(!HAS_UPLOAD_FIXTURE)('SysExCodec: flash upload (buildUploadImage
   });
 
   it('round-trips: reassembled chunk nibbles decode back to the image', () => {
-    const image = SysExCodec.buildUploadImage(fileBytes);
-    const chunks = SysExCodec.buildUploadChunks(image, 0);
+    const image = SysExCodec.buildUploadImage(fileBytes, 9);
+    const chunks = SysExCodec.buildUploadChunks(image);
     const nibbles: number[] = [];
     for (const chunk of chunks) {
       for (let i = 13; i < chunk.length - 1; i++) nibbles.push(chunk[i]);
     }
     const decoded = SysExCodec.nibbleDecode(new Uint8Array(nibbles));
     expect(Array.from(decoded)).toEqual(Array.from(image));
+  });
+});
+
+describe('SysExCodec: whole-patch writes (#9)', () => {
+  const fileFor = (preset: GP200Preset) => new Uint8Array(new PRSTEncoder().encode(preset));
+
+  it.each([0, 9, 10, 127, 128, 200, 255])('addresses slot %i in the image, not in the frames', (slot) => {
+    const image = SysExCodec.buildUploadImage(fileFor(createDefaultPreset()), slot);
+    expect(Array.from(image.subarray(0, 16))).toEqual([
+      0x00, 0x00, 0x04, 0x00, 0x01, 0x00, slot, 0x00,
+      0x01, 0x00, 0x04, 0x00, slot, 0x00, 0x00, 0x00,
+    ]);
+    const chunks = SysExCodec.buildUploadChunks(image);
+    expect(chunks).toHaveLength(7);
+    for (const chunk of chunks) {
+      expect(chunk[8]).toBe(0x12);
+      expect(chunk[9] | (chunk[10] << 7)).toBe(1184); // the whole image, in every frame
+      expect(chunk.slice(1, -1).every((byte) => byte < 0x80)).toBe(true);
+    }
+    expect(chunks.map((chunk) => chunk[11] | (chunk[12] << 7)))
+      .toEqual([0, 183, 366, 549, 732, 915, 1098]);
+    const sent = chunks.flatMap((chunk) => [...SysExCodec.nibbleDecode(chunk.slice(13, -1))]);
+    expect(sent).toEqual(Array.from(image));
+  });
+
+  it('a patch read from the pedal keeps the parts we do not model', () => {
+    const dump = dumpOf({ ...createDefaultPreset(), patchName: 'Raw' }, 3);
+    dump[0x3E - 0x28] = 33; // FX-loop send level
+    dump[0x448 - 0x28 + 4] = 7; // first Quick Access knob
+    const preset = SysExCodec.parsePresetFromDecoded(dump);
+    const file = fileFor({ ...preset, patchName: 'Edited', slotIndex: 40 });
+    expect(file[0x3E]).toBe(33);
+    expect(file[0x448 + 4]).toBe(7);
+    expect(file[0x34]).toBe(40);
+    const back = new PRSTDecoder(file).decode();
+    expect(back.patchName).toBe('Edited');
+    expect(back.effects).toEqual(preset.effects);
+    let sum = 0;
+    for (let i = 0; i < 0x4C6; i++) sum += file[i];
+    expect((file[0x4C6] << 8) | file[0x4C7]).toBe(sum & 0xFFFF);
   });
 });
 
@@ -985,29 +1032,6 @@ describe('SysExCodec: buildAuthorName', () => {
   });
 });
 
-describe('SysExCodec: buildStyleName', () => {
-  it('produces 62-byte SysEx with correct structure', () => {
-    const msg = SysExCodec.buildStyleName('Green Day');
-    expect(msg.length).toBe(62);
-    expect(msg[0]).toBe(0xF0);
-    expect(msg[8]).toBe(0x12);
-    expect(msg[9]).toBe(0x18);
-    expect(msg[61]).toBe(0xF7);
-  });
-
-  it('encodes style name at decoded[8]', () => {
-    const msg = SysExCodec.buildStyleName('Rock');
-    const decoded = SysExCodec.nibbleDecode(msg.slice(13, 61));
-    expect(decoded[0]).toBe(0x03); // style header
-    expect(decoded[1]).toBe(0x20);
-    expect(decoded[8]).toBe('R'.charCodeAt(0));
-    expect(decoded[9]).toBe('o'.charCodeAt(0));
-    expect(decoded[10]).toBe('c'.charCodeAt(0));
-    expect(decoded[11]).toBe('k'.charCodeAt(0));
-    expect(decoded[12]).toBe(0);
-  });
-});
-
 describe('SysExCodec: buildNote', () => {
   it('produces 126-byte SysEx with correct structure', () => {
     const msg = SysExCodec.buildNote('TestNote');
@@ -1349,29 +1373,6 @@ describe('SysExCodec: param-change display-value field (#80)', () => {
   });
 });
 
-describe('SysExCodec: buildNameReadRequest', () => {
-  it('is identical to buildReadRequest except sub=0x20', () => {
-    const full = SysExCodec.buildReadRequest(0x3E);
-    const nameOnly = SysExCodec.buildNameReadRequest(0x3E);
-    expect(nameOnly.length).toBe(full.length);
-    expect(nameOnly[8]).toBe(0x11);
-    expect(nameOnly[9]).toBe(0x20);
-    for (let i = 0; i < full.length; i++) {
-      if (i === 9) continue;
-      expect(nameOnly[i]).toBe(full[i]);
-    }
-    expect(nameOnly[nameOnly.length - 1]).toBe(0xF7);
-  });
-
-  it('nibble-encodes the slot at [25-26], [37-38], [41-42]', () => {
-    const msg = SysExCodec.buildNameReadRequest(0xFE);
-    for (const off of [25, 37, 41]) {
-      expect(msg[off]).toBe(0x0F);
-      expect(msg[off + 1]).toBe(0x0E);
-    }
-  });
-});
-
 describe('SysExCodec: control records in device dumps', () => {
   it('attaches CTRL/EXP assignments when the dump carries tail records', () => {
     const decoded = buildDecodedPreset('CtrlPreset', 9);
@@ -1402,5 +1403,55 @@ describe('SysExCodec: control records in device dumps', () => {
     decoded.set(tail.subarray(0, 1176 - 0x388), 0x388);
     const preset = SysExCodec.parseReadChunks(buildFakeChunks(decoded, 12));
     expect(preset.ctrlAssignments![0].blockMask).toBe(0x7FF);
+  });
+});
+
+describe('SysExCodec: non-finite params in device dumps (#12)', () => {
+  it('reads a patch whose unused param slots hold NaN or Infinity', () => {
+    const decoded = buildDecodedPreset('Spicy Bass', 90);
+    const view = new DataView(decoded.buffer);
+    // The positions reported for effect 0x00000001, plus an Infinity.
+    for (const param of [4, 6, 10, 12]) {
+      view.setFloat32(120 + 12 + param * 4, Number.NaN, true);
+    }
+    view.setFloat32(120 + 72 + 12 + 14 * 4, Number.POSITIVE_INFINITY, true);
+
+    const preset = SysExCodec.parseReadChunks(buildFakeChunks(decoded, 90));
+
+    expect(preset.patchName).toBe('Spicy Bass');
+    for (const param of [4, 6, 10, 12]) expect(preset.effects[0].params[param]).toBe(0);
+    expect(preset.effects[1].params[14]).toBe(0);
+    // Real values on either side are untouched.
+    expect(preset.effects[1].params[0]).toBe(10);
+  });
+});
+
+describe('SysExCodec: only a save may carry the save record', () => {
+  // Record 0x2003 stores the edit buffer into the slot it names. A "style name"
+  // builder once emitted it with slot 1, which put 01-B at risk.
+  const isSaveRecord = (msg: Uint8Array) => {
+    const decoded = SysExCodec.nibbleDecode(msg.slice(13, msg.length - 1));
+    return decoded[0] === 0x03 && decoded[1] === 0x20;
+  };
+
+  it('carries the absolute slot, the 0x5A the pedal requires, and the name (#9)', () => {
+    const decoded = SysExCodec.nibbleDecode(SysExCodec.buildSaveCommit('My Patch', 200).slice(13, -1));
+    expect([...decoded.subarray(0, 8)]).toEqual([0x03, 0x20, 20, 0, 200, 0, 0x5A, 0]);
+    expect(String.fromCharCode(...decoded.subarray(8, 16))).toBe('My Patch');
+    expect([...decoded.subarray(16)]).toEqual(new Array(8).fill(0));
+  });
+
+  it('is sent by buildSaveCommit and by no live-edit builder', () => {
+    expect(isSaveRecord(SysExCodec.buildSaveCommit('Name', 1))).toBe(true);
+    const liveEdits = [
+      SysExCodec.buildNote('Metal'),
+      SysExCodec.buildAuthorName('Metal'),
+      SysExCodec.buildPatchName('Metal'),
+      SysExCodec.buildPatchSetting(0x00, 50),
+      SysExCodec.buildParamChange(0, 0, 1, 50),
+      SysExCodec.buildToggleEffect(0, true),
+      SysExCodec.buildEffectChange(0, 1),
+    ];
+    for (const msg of liveEdits) expect(isSaveRecord(msg)).toBe(false);
   });
 });

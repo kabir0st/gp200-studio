@@ -1,7 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { usePreset } from '@/hooks/usePreset';
 import { applyFxScenario, findFxScenario } from '@/core/fxScenarios';
-import { patchStyleName } from '@/core/patchStyles';
 import { useMidiDevice } from '@/hooks/useMidiDevice';
 import { useLooper } from '@/hooks/useLooper';
 import { useDrumMachine } from '@/hooks/useDrumMachine';
@@ -18,7 +17,7 @@ import { barSecondsFromTempo } from '@/core/looperTransport';
 import { SIGNATURES } from '@/core/drumMachine';
 import { PRSTDecoder } from '@/core/PRSTDecoder';
 import { PRSTEncoder } from '@/core/PRSTEncoder';
-import { pushPresetToDevice, type PushProgress } from '@/core/devicePush';
+import { PUSH_PASSES, pushPresetToDevice, type PushProgress } from '@/core/devicePush';
 import { EFFECT_MAP } from '@/core/effectNames';
 import type { GP200Preset } from '@/core/types';
 
@@ -58,6 +57,10 @@ function downloadBlob(bytes: Uint8Array<ArrayBuffer> | ArrayBuffer, filename: st
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 /** Slot filename like "63-B American Idiot.prst" (path separators stripped). */
@@ -326,12 +329,14 @@ function App() {
 
   // Send the whole preset to the device for live preview (no flash write).
   // Aborts any push still in flight so two loads never interleave on the wire.
-  const sendPresetToDevice = useCallback(async (decoded: GP200Preset) => {
-    if (midiDevice.status !== 'connected') return;
+  // Resolves to whether the whole preset was sent: an aborted push leaves the
+  // pedal holding half of it, which must not be saved.
+  const sendPresetToDevice = useCallback(async (decoded: GP200Preset): Promise<boolean> => {
+    if (midiDevice.status !== 'connected') return false;
     pushAbortRef.current?.abort();
     const ac = new AbortController();
     pushAbortRef.current = ac;
-    setPushProgress({ completed: 0, total: decoded.effects.length * 2, phase: 'configuring' });
+    setPushProgress({ completed: 0, total: decoded.effects.length * PUSH_PASSES, phase: 'configuring' });
     try {
       await pushPresetToDevice(
         decoded,
@@ -354,6 +359,7 @@ function App() {
     } finally {
       if (pushAbortRef.current === ac) pushAbortRef.current = null;
     }
+    return !ac.signal.aborted;
     // midiDevice is a fresh object every render (see useMidiDevice/useMidiSend);
     // depending on midiDevice.status alone avoids re-creating this callback (and
     // therefore re-triggering effects that depend on it) on every render.
@@ -366,6 +372,17 @@ function App() {
     const id = setTimeout(() => setPushProgress(null), 2000);
     return () => clearTimeout(id);
   }, [pushProgress]);
+
+  // A push takes ~15s. If the pedal moves to another patch meanwhile, the rest
+  // would land on that one, so stop.
+  const activeSlotRef = useRef(midiDevice.currentSlot);
+  useEffect(() => {
+    if (activeSlotRef.current === midiDevice.currentSlot) return;
+    activeSlotRef.current = midiDevice.currentSlot;
+    if (!pushAbortRef.current) return;
+    pushAbortRef.current.abort();
+    setPushProgress(null);
+  }, [midiDevice.currentSlot]);
 
   // Abort an in-flight push the moment the device drops.
   useEffect(() => {
@@ -479,6 +496,10 @@ function App() {
 
   // Stable reference (useCallback([]) inside useMidiDevice), safe to close over.
   const saveToSlot = midiDevice.saveToSlot;
+  // Settles once the latest import has been sent and saved, which takes ~20s.
+  // Everything else that writes to the pedal waits for it, or the two would
+  // mix on the wire.
+  const importDoneRef = useRef<Promise<void>>(Promise.resolve());
   const handleFile = useCallback((buffer: Uint8Array) => {
     try {
       const decoded = new PRSTDecoder(buffer).decode();
@@ -488,15 +509,21 @@ function App() {
       track('preset_import', { target: 'editor', ok: true });
       // Live-push the import, then commit it to the active slot (the SAVE
       // flow), so an import lands on the pedal permanently without a
-      // separate save step. Both no-op while disconnected; saveToSlot
-      // resolves the active slot from its own ref, so no stale closure.
+      // separate save step. Nothing is sent while disconnected.
       // CTRL footswitch masks ride along: pushPresetToDevice writes all 8
       // records in its tail pass, so the save-commit picks them up too.
-      void (async () => {
-        await sendPresetToDevice(decoded);
-        await new Promise((settle) => setTimeout(settle, 250));
-        await saveToSlot(decoded.patchName);
-      })().catch(() => setLoadError('Failed to save to device'));
+      const targetSlot = activeSlotRef.current;
+      if (targetSlot === null) return;
+      importDoneRef.current = (async () => {
+        const sent = await sendPresetToDevice(decoded);
+        if (sent) await new Promise((settle) => setTimeout(settle, 250));
+        if (activeSlotRef.current !== targetSlot) {
+          setLoadError('Import not saved: the pedal changed patch or disconnected before it finished');
+          return;
+        }
+        if (!sent) return; // a newer import took over, and saves itself
+        await saveToSlot(decoded.patchName, targetSlot);
+      })().catch((err) => setLoadError(`Failed to save to device: ${errorText(err)}`));
     } catch (err) {
       let message = String(err);
       if (err instanceof Error) message = err.message;
@@ -564,7 +591,7 @@ function App() {
     bulkCancelRef.current = false;
     setBulkProgress({ done: 0, total: slots.length });
     const entries: ZipEntry[] = [];
-    let failed = 0;
+    const failed: number[] = [];
     try {
       for (let i = 0; i < slots.length; i++) {
         if (bulkCancelRef.current) break;
@@ -575,9 +602,11 @@ function App() {
             name: slotFilename(slot, pulled.patchName),
             data: new Uint8Array(new PRSTEncoder().encode({ ...pulled, slotIndex: slot })),
           });
-        } catch {
-          // Skip unreadable slots (e.g. factory 249–255) but keep going.
-          failed++;
+        } catch (err) {
+          // Keep going, but remember which slot: a backup with a patch missing
+          // has to say which one (#12).
+          console.warn(`[GP-200] bulk export: ${SysExCodec.slotToLabel(slot)} failed`, err);
+          failed.push(slot);
         }
         setBulkProgress({ done: i + 1, total: slots.length });
       }
@@ -585,8 +614,13 @@ function App() {
         downloadBlob(createZip(entries), 'gp200-patches.zip');
         track('preset_export', { scope: 'bulk' });
       }
-      if (failed > 0) {
-        setLoadError(`Bulk export finished: ${failed} slot(s) could not be read`);
+      if (failed.length > 0) {
+        setLoadError(
+          `Export is incomplete: ${entries.length} patches saved, ${failed.length} could not be `
+          + `read (${failed.map((slot) => SysExCodec.slotToLabel(slot)).join(', ')})`,
+        );
+      } else {
+        setLoadError(null);
       }
     } finally {
       setBulkProgress(null);
@@ -597,19 +631,23 @@ function App() {
     }
   }
 
+  // A whole-patch write leaves the pedal on the slot it wrote. The editor has to
+  // follow, or SAVE would store that patch under the old one's name.
+  function showWritten(stored: GP200Preset) {
+    if (presetRef.current) loadPreset(stored);
+  }
+
   async function handleImportToSlot(slot: number, bytes: Uint8Array) {
     try {
       const decoded = new PRSTDecoder(bytes).decode();
-      // Flash-upload path (chunked 0x12/0x20, mirrors the official editor):
-      // full fidelity including the CTRL/EXP controls tail, and much faster
-      // than the per-parameter writePresetToSlot fallback.
-      await midiDevice.pushPreset(decoded, slot);
+      await importDoneRef.current;
+      // Whole-patch write: full fidelity including the CTRL/EXP controls tail,
+      // and much faster than sending every parameter.
+      showWritten(await midiDevice.pushPreset(decoded, slot));
       setLoadError(null);
       track('preset_import', { target: 'slot', ok: true });
     } catch (err) {
-      let detail = String(err);
-      if (err instanceof Error) detail = err.message;
-      setLoadError(`Failed to write to ${SysExCodec.slotToLabel(slot)}: ${detail}`);
+      setLoadError(`Failed to write to ${SysExCodec.slotToLabel(slot)}: ${errorText(err)}`);
       track('preset_import', { target: 'slot', ok: false });
     }
   }
@@ -632,41 +670,61 @@ function App() {
   async function handlePasteToSlot(slot: number) {
     if (!clipboard) return;
     try {
-      await midiDevice.pushPreset({ ...clipboard.preset, slotIndex: slot }, slot);
+      await importDoneRef.current;
+      showWritten(await midiDevice.pushPreset({ ...clipboard.preset, slotIndex: slot }, slot));
       setLoadError(null);
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      setLoadError(`Failed to paste into ${SysExCodec.slotToLabel(slot)}: ${detail}`);
+      setLoadError(`Failed to paste into ${SysExCodec.slotToLabel(slot)}: ${errorText(err)}`);
     }
   }
 
   async function handleSwapSlots(first: number, second: number) {
     if (first === second) return;
+    const firstLabel = SysExCodec.slotToLabel(first);
+    const secondLabel = SysExCodec.slotToLabel(second);
+    let rescue = '';
     try {
+      await importDoneRef.current;
       // Read both before writing either: a failed read then leaves the pedal
       // untouched instead of half-swapped.
       const a = await midiDevice.pullPreset(first);
       const b = await midiDevice.pullPreset(second);
+      // From here until the second write lands, the first patch may exist
+      // nowhere on the pedal. Keep it where the user can paste it back.
+      setClipboard({ preset: a, label: firstLabel });
+      rescue = `. “${a.patchName}” from ${firstLabel} is on the clipboard: paste it to get it back`;
       await midiDevice.pushPreset({ ...b, slotIndex: first }, first);
-      await midiDevice.pushPreset({ ...a, slotIndex: second }, second);
+      showWritten(await midiDevice.pushPreset({ ...a, slotIndex: second }, second));
+      setClipboard(clipboard);
       setLoadError(null);
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      setLoadError(
-        `Failed to swap ${SysExCodec.slotToLabel(first)} and `
-        + `${SysExCodec.slotToLabel(second)}: ${detail}`,
-      );
+      setLoadError(`Failed to swap ${firstLabel} and ${secondLabel}: ${errorText(err)}${rescue}`);
     } finally {
       if (midiDevice.status === 'connected') midiDevice.loadPresetNames();
     }
   }
 
-  async function handleRenameSlot(slot: number, name: string) {
+  // Renaming and bulk apply hop between slots, so the pedal ends up holding the
+  // active slot as stored. Show that, or the editor would keep offering edits
+  // the pedal no longer has.
+  async function reloadSlot(slot: number | null) {
+    if (!presetRef.current || slot === null) return;
     try {
+      loadPreset(await midiDevice.pullPreset(slot));
+    } catch {
+      setLoadError('Failed to load preset from device');
+    }
+  }
+
+  async function handleRenameSlot(slot: number, name: string) {
+    const activeSlot = activeSlotRef.current;
+    try {
+      await importDoneRef.current;
       await midiDevice.renameSlot(slot, name);
       setLoadError(null);
-    } catch {
-      setLoadError(`Failed to rename ${SysExCodec.slotToLabel(slot)}`);
+      await reloadSlot(activeSlot);
+    } catch (err) {
+      setLoadError(`Failed to rename ${SysExCodec.slotToLabel(slot)}: ${errorText(err)}`);
     }
   }
 
@@ -681,14 +739,22 @@ function App() {
     }
     if (apply.volume !== null) options.volume = apply.volume;
     if (!options.ctrlAssignments && options.volume === undefined) return;
+    const activeSlot = activeSlotRef.current;
     try {
-      const { done, cancelled } = await midiDevice.bulkApply(slotsForScope(scope), options);
-      setLoadError(null);
-      track('bulk_apply', { ok: true, done, cancelled });
+      await importDoneRef.current;
+      const { done, cancelled, failed } = await midiDevice.bulkApply(slotsForScope(scope), options);
+      if (failed.length > 0) {
+        setLoadError(
+          `Bulk apply is incomplete: ${done} patches updated, ${failed.length} not confirmed `
+          + `(${failed.map((slot) => SysExCodec.slotToLabel(slot)).join(', ')})`,
+        );
+      } else {
+        setLoadError(null);
+      }
+      track('bulk_apply', { ok: failed.length === 0, done, cancelled });
+      await reloadSlot(activeSlot);
     } catch (err) {
-      let detail = String(err);
-      if (err instanceof Error) detail = err.message;
-      setLoadError(`Bulk apply failed: ${detail}`);
+      setLoadError(`Bulk apply failed: ${errorText(err)}`);
       track('bulk_apply', { ok: false });
     }
   }
@@ -717,10 +783,11 @@ function App() {
   async function handlePushConfirm(slot: number) {
     if (!preset) return;
     try {
+      await importDoneRef.current;
       await midiDevice.pushPreset(preset, slot);
       setLoadError(null);
-    } catch {
-      setLoadError('Failed to save to device');
+    } catch (err) {
+      setLoadError(`Failed to save to ${SysExCodec.slotToLabel(slot)}: ${errorText(err)}`);
     } finally {
       setSlotBrowserMode(null);
     }
@@ -730,10 +797,14 @@ function App() {
     if (!preset || midiDevice.currentSlot === null) return;
     // Save-commit persists the device's edit buffer, which every live edit
     // (toggle, param, reorder, VOL/PAN/TEMPO, EXP and , since the 0x12/0x14
-    // capture , CTRL footswitch masks) already reached. The flash-upload
-    // alternative is still rejected by real hardware (docs §0.1), so this
-    // stays the save path.
-    await midiDevice.saveToSlot(preset.patchName, midiDevice.currentSlot);
+    // capture , CTRL footswitch masks) already reached.
+    try {
+      await importDoneRef.current;
+      await midiDevice.saveToSlot(preset.patchName, midiDevice.currentSlot);
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(`Failed to save to device: ${errorText(err)}`);
+    }
   }
 
   function handleOpenBrowser(mode: 'pull' | 'push') {
@@ -742,18 +813,16 @@ function App() {
     if (midiDevice.namesLoadProgress < 256) midiDevice.loadPresetNames();
   }
 
-  // Landing "open current preset": the auto-load effect only fires on the
-  // connect transition, so after a deck CLOSE the handshake preset is still
-  // cached; fall back to a fresh pull if it isn't.
+  // Landing "open current preset", for coming back after a deck CLOSE: the
+  // auto-load effect only fires on the connect transition. Read the slot again
+  // rather than use the handshake's copy, which is of whatever was selected and
+  // stored back then. SAVE would put that patch's name on the current one.
   async function handleOpenCurrent() {
-    markEditorEntry('device');
-    if (midiDevice.currentPreset) {
-      loadPreset(midiDevice.currentPreset);
-      return;
-    }
     if (midiDevice.currentSlot === null) return;
     try {
-      loadPreset(await midiDevice.pullPreset(midiDevice.currentSlot));
+      const pulled = await midiDevice.pullPreset(midiDevice.currentSlot);
+      markEditorEntry('device');
+      loadPreset(pulled);
       setLoadError(null);
     } catch {
       setLoadError('Failed to load preset from device');
@@ -927,10 +996,11 @@ function App() {
     onFxModeChange: (mode) => setFxLoopMode(mode),
     deviceModel,
     onDeviceModelChange: setDeviceModel,
-    onStyleChange: (index) => {
-      setPatchStyle(index);
-      if (midiDevice.status === 'connected') midiDevice.sendStyleName(patchStyleName(index));
-    },
+    // Not mirrored live. What used to go out here as a "style name" frame is
+    // really a save-commit to slot 1 (record 0x2003), so picking a style could
+    // overwrite 01-B with the edit buffer. The style still travels in .prst
+    // files and whole-patch uploads.
+    onStyleChange: (index) => setPatchStyle(index),
     onNoteChange: (note) => {
       setPatchNote(note);
       if (midiDevice.status === 'connected') midiDevice.sendNote(note.slice(0, 40));
@@ -1078,6 +1148,8 @@ function App() {
         onImportFile={handleFile}
         onExportRequest={() => setShowExportDialog(true)}
         userIrNames={midiDevice.userIrNames}
+        errorMessage={loadError}
+        onDismissError={() => setLoadError(null)}
       />
 
       {slotBrowserMode && (

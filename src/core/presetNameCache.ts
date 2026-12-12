@@ -1,6 +1,6 @@
 /**
  * localStorage cache for the GP-200's 256 slot names, so the Patch Manager can
- * show names instantly on connect instead of waiting for the ~5s background
+ * show names instantly on connect instead of waiting for the background
  * SysEx scan. This is the app's only browser-persistence layer; durable state
  * otherwise lives on the device flash or in downloaded .prst/.zip files.
  *

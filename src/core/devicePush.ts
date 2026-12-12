@@ -1,3 +1,4 @@
+import { getEffectParams } from './effectParams';
 import type { GP200Preset } from './types';
 
 /**
@@ -21,12 +22,15 @@ export interface PresetPushSender {
   sendCtrlAssignment: (ctrlIndex: number, blockMask: number, state?: number) => void;
 }
 
+/** Times the push goes over the blocks; see pushPresetToDevice. */
+export const PUSH_PASSES = 3;
+
 export interface PushProgress {
   /** completed work units, one per block per pass */
   completed: number;
-  /** total work units = blocks × 2 passes */
+  /** total work units = blocks × PUSH_PASSES */
   total: number;
-  /** 'configuring' = pass 1, 'finalizing' = pass 2, 'done' = fully sent */
+  /** 'configuring' = pass 1, 'finalizing' = the rest, 'done' = fully sent */
   phase: 'configuring' | 'finalizing' | 'done';
 }
 
@@ -47,6 +51,26 @@ export interface PresetPushOptions {
   signal?: AbortSignal;
   /** Progress callback, fired after each block and once more when done. */
   onProgress?: (progress: PushProgress) => void;
+}
+
+/**
+ * Param indices of an effect's real controls, in the order that makes them all
+ * stick. Both rules were found on hardware (fw 1.8.0) by klynam (#9):
+ *   - the first message to a block is swallowed, so the first control goes out
+ *     again later. It isn't always index 0: a cab's starts at 1.
+ *   - switching a Sync or mode selector resets the knobs it governs, so those
+ *     go before the knobs.
+ */
+export function controlWriteOrder(effectId: number): number[] {
+  const controls = getEffectParams(effectId);
+  if (controls.length === 0) return [];
+  const first = controls[0];
+  const selectors = controls.filter((control) => control.type !== 'knob');
+  const knobs = controls.filter((control) => control.type === 'knob');
+  const order = [first, ...selectors, ...knobs];
+  // A selector can't go last, and by now has been sent twice anyway.
+  if (first.type === 'knob') order.push(first);
+  return order.map((control) => control.idx);
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -77,6 +101,10 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
  *   2. a SECOND param pass after every block is configured; by then all 11
  *      algorithms are loaded and settled, so any write that raced a still-
  *      loading block in pass 1 lands for sure on the re-send.
+ *
+ * Those two passes write all 15 raw params in index order, which still loses
+ * some. A last pass rewrites each block's real controls in an order that holds
+ * (see controlWriteOrder).
  */
 export async function pushPresetToDevice(
   decoded: GP200Preset,
@@ -95,12 +123,13 @@ export async function pushPresetToDevice(
   const sleep = options.sleep ?? defaultSleep;
   const { signal, onProgress } = options;
 
-  const total = decoded.effects.length * 2; // pass 1 + pass 2
+  const total = decoded.effects.length * PUSH_PASSES;
   let completed = 0;
 
   const sendBlockParams = async (eff: GP200Preset['effects'][number]) => {
     const block = eff.slotIndex; // fixed block identity, not the array position (#90)
     for (let p = 0; p < eff.params.length; p++) {
+      if (signal?.aborted) return;
       if (eff.params[p] !== undefined) {
         sender.sendParamChange(block, p, eff.effectId, eff.params[p]);
         await sleep(paramGap);
@@ -111,7 +140,7 @@ export async function pushPresetToDevice(
     // param 0 (always sent first) never lands during a load, even though the
     // identical message works when sent alone (manual knob edit). Re-sending it
     // after the others, when the context is already open, makes it stick (#80).
-    if (eff.params.length > 0 && eff.params[0] !== undefined) {
+    if (!signal?.aborted && eff.params.length > 0 && eff.params[0] !== undefined) {
       sender.sendParamChange(block, 0, eff.effectId, eff.params[0]);
       await sleep(paramGap);
     }
@@ -125,6 +154,7 @@ export async function pushPresetToDevice(
     await sleep(settle);
     if (signal?.aborted) return;
     await sendBlockParams(eff);
+    if (signal?.aborted) return;
     sender.sendToggle(eff.slotIndex, eff.enabled);
     await sleep(blockGap);
     completed += 1;
@@ -176,6 +206,23 @@ export async function pushPresetToDevice(
       await sleep(paramGap);
     }
   }
-  if (decoded.author) sender.sendAuthor(decoded.author);
+  if (signal?.aborted) return;
+  if (decoded.author) {
+    sender.sendAuthor(decoded.author);
+    await sleep(paramGap);
+  }
+
+  // Pass 3 goes after everything else, where it was proven on hardware.
+  for (const eff of decoded.effects) {
+    for (const p of controlWriteOrder(eff.effectId)) {
+      if (signal?.aborted) return;
+      if (eff.params[p] === undefined) continue;
+      sender.sendParamChange(eff.slotIndex, p, eff.effectId, eff.params[p]);
+      await sleep(paramGap);
+    }
+    completed += 1;
+    onProgress?.({ completed, total, phase: 'finalizing' });
+  }
+  if (signal?.aborted) return;
   onProgress?.({ completed: total, total, phase: 'done' });
 }

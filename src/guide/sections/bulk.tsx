@@ -39,8 +39,8 @@ export function BulkBody() {
           There is no "write to many patches" message in the GP-200's protocol.
           For each slot the app switches the unit to it, writes the values, and
           commits the save , the same three steps you'd do by hand, just
-          automatically and in order. So it needs a connected device, it takes a
-          few seconds per dozen patches, and{' '}
+          automatically and in order. So it needs a connected device, it takes
+          about a second per patch, and{' '}
           <strong>it overwrites the target patches' existing settings</strong>.
           Back up first with the patch manager's bulk ZIP export if you aren't
           sure.

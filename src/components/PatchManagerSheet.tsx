@@ -49,6 +49,10 @@ export interface PatchManagerSheetProps {
   onExportRequest: () => void;
   /** User-IR slot names enumerated at connect (30 entries; empty offline). */
   userIrNames: string[];
+  /** Why the last patch action failed. Shown in the sheet because the app's own
+   *  error banner sits behind this dialog's overlay. */
+  errorMessage?: string | null;
+  onDismissError?: () => void;
 }
 
 function bankSlotsOf(slot: number): number[] {
@@ -89,6 +93,8 @@ export function PatchManagerSheet({
   onImportFile,
   onExportRequest,
   userIrNames,
+  errorMessage = null,
+  onDismissError,
 }: PatchManagerSheetProps) {
   // Anchor + extras. The anchor is what every single-slot action acts on, so
   // multi-select sits on top of those buttons without changing them.
@@ -98,11 +104,14 @@ export function PatchManagerSheet({
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [busy, setBusy] = useState(false);
-  const [confirmImportSlot, setConfirmImportSlot] = useState<number | null>(null);
+  // Set while an import waits for its overwrite prompt. 'active' is the FILE
+  // row's import, which is saved to whichever slot the pedal is on.
+  const [pendingImport, setPendingImport] = useState<number | 'active' | null>(null);
   const pendingImportRef = useRef<Uint8Array | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const editorFileInputRef = useRef<HTMLInputElement>(null);
 
+  const overwriteSlot = pendingImport === 'active' ? currentSlot : pendingImport;
   const namesLoading = namesLoadProgress < 256;
   const bulkRunning = bulkProgress !== null;
   const actionsDisabled = !connected || selected === null || busy || bulkRunning;
@@ -164,19 +173,28 @@ export function PatchManagerSheet({
     const reader = new FileReader();
     reader.onload = (ev) => {
       pendingImportRef.current = new Uint8Array(ev.target!.result as ArrayBuffer);
-      setConfirmImportSlot(targetSlot);
+      setPendingImport(targetSlot);
     };
     reader.readAsArrayBuffer(file);
     e.target.value = '';
   }
 
   async function confirmImport() {
-    const slot = confirmImportSlot;
+    const slot = pendingImport;
     const bytes = pendingImportRef.current;
-    setConfirmImportSlot(null);
+    setPendingImport(null);
     pendingImportRef.current = null;
     if (slot === null || !bytes) return;
+    if (slot === 'active') {
+      importToEditor(bytes);
+      return;
+    }
     await runBusy(() => onImportToSlot(slot, bytes));
+  }
+
+  function importToEditor(bytes: Uint8Array) {
+    onImportFile(bytes);
+    onClose();
   }
 
   function handleEditorFilePick(e: React.ChangeEvent<HTMLInputElement>) {
@@ -184,8 +202,13 @@ export function PatchManagerSheet({
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (ev) => {
-      onImportFile(new Uint8Array(ev.target!.result as ArrayBuffer));
-      onClose();
+      const bytes = new Uint8Array(ev.target!.result as ArrayBuffer);
+      if (!connected || currentSlot === null) {
+        importToEditor(bytes);
+        return;
+      }
+      pendingImportRef.current = bytes;
+      setPendingImport('active');
     };
     reader.readAsArrayBuffer(file);
     e.target.value = '';
@@ -386,6 +409,25 @@ export function PatchManagerSheet({
           onActivate={handleActivateFromPicker}
         />
       </div>
+
+      {errorMessage && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 px-4 py-2 flex-shrink-0 font-mono-display text-caption"
+          style={{
+            borderTop: '1px solid var(--accent-red, #c05050)',
+            background: 'rgba(192,80,80,0.06)',
+            color: 'var(--accent-red, #c05050)',
+          }}
+        >
+          <span className="flex-1 max-h-24 overflow-y-auto">{errorMessage}</span>
+          {onDismissError && (
+            <button type="button" onClick={onDismissError} aria-label="Dismiss error">
+              ✕
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Selected-slot actions */}
       <div
@@ -635,7 +677,7 @@ export function PatchManagerSheet({
 
       {/* Overwrite confirmation, inline (a nested Dialog would double-bind
           the document Escape handler and close the whole sheet) */}
-      {confirmImportSlot !== null && (
+      {overwriteSlot !== null && (
         <div
           role="alertdialog"
           aria-label="Confirm overwrite"
@@ -646,15 +688,15 @@ export function PatchManagerSheet({
           }}
         >
           <p className="font-mono-display text-sm mb-2" style={{ color: 'var(--text-primary)' }}>
-            Overwrite {SysExCodec.slotToLabel(confirmImportSlot)}
-            {' '}“{presetNames[confirmImportSlot] ?? '-'}” on the device?
+            Overwrite {SysExCodec.slotToLabel(overwriteSlot)}
+            {' '}“{presetNames[overwriteSlot] ?? '-'}” on the device?
             This cannot be undone.
           </p>
           <div className="flex justify-end gap-2">
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => setConfirmImportSlot(null)}
+              onClick={() => setPendingImport(null)}
             >
               Cancel
             </Button>
