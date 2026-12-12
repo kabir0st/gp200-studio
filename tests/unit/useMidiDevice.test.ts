@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { gearOf } from '@/core/patchGear';
 import { SysExCodec } from '@/core/SysExCodec';
 import { createDefaultPreset } from '@/core/defaultPreset';
 import { useMidiDevice } from '@/hooks/useMidiDevice';
@@ -70,6 +71,48 @@ describe('useMidiDevice: reading names (#9)', () => {
     const pulled = await settle(() => device.current.pullPreset(42));
     expect(pulled.patchName).toBe('Patch 42');
     await settle(() => scan!);
+  });
+});
+
+describe('useMidiDevice: gear read with the names', () => {
+  /** A patch whose AMP block holds a different model than the default's. */
+  const withAmp = (name: string, effectId: number) => {
+    const preset = { ...createDefaultPreset(), patchName: name };
+    preset.effects = preset.effects.map((fx) => (fx.slotIndex === 3 ? { ...fx, effectId } : fx));
+    return preset;
+  };
+
+  it('has the gear of every slot after the name scan, as stored in the pedal', async () => {
+    const odd = withAmp('Odd amp', 77);
+    const { pedal, device } = await connectedTo();
+    pedal.place(7, odd);
+    await settle(() => device.current.loadPresetNames());
+    expect(device.current.slotGear).toHaveLength(256);
+    expect(device.current.slotGear.every((gear) => gear !== null)).toBe(true);
+    for (const slot of [0, 7, 8, 200]) {
+      expect(device.current.slotGear[slot]).toEqual(gearOf(pedal.stored(slot)));
+    }
+    expect(device.current.slotGear[7]?.ids[3]).not.toBe(device.current.slotGear[8]?.ids[3]);
+  });
+
+  it('follows a patch written to a slot, and keeps it in the cache for next time', async () => {
+    const { device } = await connectedTo();
+    await settle(() => device.current.loadPresetNames());
+    await settle(() => device.current.pushPreset(withAmp('Pushed', 55), 20));
+    expect(device.current.slotGear[20]?.ids[3]).toBe(55);
+    const next = await connectedTo();
+    expect(next.device.current.slotGear[20]?.ids[3]).toBe(55);
+  });
+
+  it('leaves the gear unknown when a patch will not parse, and still gives the name', async () => {
+    const { device } = await connectedTo();
+    const spy = vi.spyOn(SysExCodec, 'parseReadChunks').mockImplementation(() => {
+      throw new Error('bad');
+    });
+    await settle(() => device.current.loadPresetNames());
+    spy.mockRestore();
+    expect(device.current.presetNames[50]).toBe('Patch 50');
+    expect(device.current.slotGear[50]).toBeNull();
   });
 });
 

@@ -53,6 +53,13 @@ export function PatchesBody() {
       </p>
       <Shot shot={MANAGER} />
 
+      <H2>Set lists, favourites and filters</H2>
+      <p>
+        The patch manager also has a <strong>SET LISTS</strong> tab, a star on
+        every patch for favourites, and live filters above the list. They are
+        explained on the <A href="/guide/set-lists">Set lists</A> page.
+      </p>
+
       <H2>User IRs</H2>
       <p>
         Under the patch list, the <strong>USER IRS</strong> list shows the names

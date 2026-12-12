@@ -2,6 +2,20 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom';
 import { SysExCodec } from '@/core/SysExCodec';
 import { useRowDrag } from '@/hooks/useRowDrag';
+import { activeFilterCount, EMPTY_FILTER, matchesFilters, unreadGearCount } from '@/core/patchFilter';
+import type { FilterData, FilterSpec } from '@/core/patchFilter';
+import type { PatchGear } from '@/core/patchGear';
+import { PatchFilterBar } from './PatchFilterBar';
+
+/** Turns on the star on each row and the filter bar. Slots here are the rows' own. */
+export interface PatchPickerFilters {
+  favourites: ReadonlySet<number>;
+  lists: { id: string; name: string; slots: ReadonlySet<number> }[];
+  gear: (PatchGear | null)[];
+  onToggleFavourite: (slot: number) => void;
+  /** stars are shown but cannot be pressed */
+  starsDisabled?: boolean;
+}
 
 export interface PatchPickerReorder {
   /** Rows whose patch is not where the pedal has it. */
@@ -28,6 +42,8 @@ export interface PatchPickerProps {
   onActivate?: (slot: number) => void;
   /** Turns on drag and keyboard rearranging. Without it the list only selects. */
   reorder?: PatchPickerReorder;
+  /** Stars and the favourite / set list / gear filters. Without it the list only searches. */
+  filters?: PatchPickerFilters;
 }
 
 interface PatchRow {
@@ -73,10 +89,19 @@ function buildBankCategories(rows: PatchRow[]): BankCategory[] {
   });
 }
 
-function matchesQuery(row: PatchRow, query: string): boolean {
-  if (!query) return true;
-  const haystack = `${row.name ?? ''} ${row.label}`.toLowerCase();
-  return haystack.includes(query);
+const NO_SLOTS: ReadonlySet<number> = new Set();
+
+/** What matchesFilters looks things up in; with no `filters` prop nothing but the text applies. */
+function filterDataOf(filters: PatchPickerFilters | undefined): FilterData {
+  if (!filters) return { favourites: NO_SLOTS, setListSlots: () => NO_SLOTS, gear: [] };
+  return {
+    favourites: filters.favourites,
+    setListSlots: (which) => {
+      if (which !== 'any') return filters.lists.find((l) => l.id === which)?.slots ?? NO_SLOTS;
+      return new Set(filters.lists.flatMap((l) => [...l.slots]));
+    },
+    gear: filters.gear,
+  };
 }
 
 /** Bucket visible rows by bank, in ascending bank order. */
@@ -115,6 +140,7 @@ export function PatchPicker({
   onSelect,
   onActivate,
   reorder,
+  filters,
 }: PatchPickerProps) {
   const rows = useMemo(() => buildRows(presetNames), [presetNames]);
   const categories = useMemo(() => buildBankCategories(rows), [rows]);
@@ -125,6 +151,7 @@ export function PatchPicker({
 
   const [bank, setBank] = useState(ALL);
   const [query, setQuery] = useState('');
+  const [spec, setSpec] = useState<FilterSpec>(EMPTY_FILTER);
   const listRef = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<HTMLButtonElement>(null);
   const latestSelected = useRef(selected);
@@ -150,9 +177,11 @@ export function PatchPicker({
   }, []);
 
   const normalizedQuery = query.trim().toLowerCase();
-  const visibleRows = rows.filter((row) => {
-    const inBank = bank === ALL || row.bank === bank || normalizedQuery !== '';
-    return inBank && matchesQuery(row, normalizedQuery);
+  const filterData = filterDataOf(filters);
+  const active = filters ? { ...spec, query: normalizedQuery } : { ...EMPTY_FILTER, query: normalizedQuery };
+  const filtered = rows.filter((row) => matchesFilters(row.slot, row.label, row.name, active, filterData));
+  const visibleRows = filtered.filter((row) => {
+    return bank === ALL || row.bank === bank || normalizedQuery !== '';
   });
   const groups = groupRows(visibleRows);
 
@@ -227,6 +256,19 @@ export function PatchPicker({
         />
       </header>
 
+      {filters && (
+        <PatchFilterBar
+          spec={spec}
+          onChange={setSpec}
+          query={normalizedQuery}
+          lists={filters.lists}
+          shown={visibleRows.length}
+          total={TOTAL_SLOTS}
+          unread={unreadGearCount(rows.map((row) => row.slot), filterData)}
+          onClear={() => { setSpec(EMPTY_FILTER); setQuery(''); }}
+        />
+      )}
+
       <div className="pp-body">
         <nav className="pp-rail" aria-label="Patch banks">
           <button type="button" className={railClass(ALL)} onClick={() => setBank(ALL)}>
@@ -247,7 +289,13 @@ export function PatchPicker({
         </nav>
 
         <div className="pp-list" ref={listRef} onKeyDown={handleListKeyDown}>
-          {groups.length === 0 && <p className="pp-empty">No patches match “{query}”.</p>}
+          {groups.length === 0 && (
+            <p className="pp-empty">
+              {filters && activeFilterCount(spec) > 0
+                ? 'No patches match these filters.'
+                : `No patches match “${query}”.`}
+            </p>
+          )}
           {groups.map((group) => (
             <section key={group.bank} className="pp-group">
               <h3 className="pp-group-head">{bankLabel(group.bank)}</h3>
@@ -264,9 +312,10 @@ export function PatchPicker({
                 if (dropRow?.slot === row.slot) {
                   rowClasses.push(dropRow.after ? 'drop-after' : 'drop-before');
                 }
+                const starred = filters?.favourites.has(row.slot) ?? false;
                 return (
+                  <div key={row.slot} className={filters ? 'pp-line has-star' : 'pp-line'}>
                   <button
-                    key={row.slot}
                     type="button"
                     ref={(node) => {
                       if (isAnchor || (selected === null && isCurrent)) {
@@ -293,6 +342,19 @@ export function PatchPicker({
                     {isMoved && <span className="pp-moved" title="Not in this place on the pedal yet">moved</span>}
                     {isCurrent && <span className="pp-now">NOW</span>}
                   </button>
+                  {filters && (
+                    <button
+                      type="button"
+                      className={starred ? 'pp-star on' : 'pp-star'}
+                      aria-label={starred ? 'Remove favourite' : 'Favourite'}
+                      title={`${starred ? 'Remove favourite' : 'Favourite'}: ${row.label} ${row.name ?? ''}`.trim()}
+                      disabled={filters.starsDisabled}
+                      onClick={() => filters.onToggleFavourite(row.slot)}
+                    >
+                      <span aria-hidden="true">{starred ? '★' : '☆'}</span>
+                    </button>
+                  )}
+                  </div>
                 );
               })}
             </section>

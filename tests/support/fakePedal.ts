@@ -192,6 +192,11 @@ export class FakePedal {
     return SysExCodec.parsePresetFromDecoded(this.slots[slot]).patchName;
   }
 
+  /** Put a patch in a slot, as if it had been saved there earlier. */
+  place(slot: number, preset: GP200Preset) {
+    this.slots[slot] = dumpOf(preset, slot);
+  }
+
   stored(slot: number): GP200Preset {
     return SysExCodec.parsePresetFromDecoded(this.slots[slot]);
   }

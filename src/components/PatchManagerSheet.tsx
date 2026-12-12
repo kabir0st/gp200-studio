@@ -2,6 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button';
 import { PatchPicker } from './PatchPicker';
+import { PatchSetListActions } from './PatchSetListActions';
+import { SetListPanel } from './SetListPanel';
+import { SheetTabs, type SheetTab } from './SheetTabs';
+import { usePickerFilters } from '@/hooks/usePickerFilters';
+import type { SetListsApi } from '@/hooks/useSetLists';
+import type { PatchGear } from '@/core/patchGear';
 import { UserIrDialog } from './UserIrDialog';
 import { USER_IR_SLOTS } from '@/core/userIr';
 import type { UserIrSlotInfo, UserIrUploadOptions, UserIrUploadResult } from '@/core/userIrDevice';
@@ -45,6 +51,10 @@ export interface PatchManagerSheetProps {
   onClose: () => void;
   connected: boolean;
   presetNames: (string | null)[];
+  /** What each slot's patch is built from, for the gear filters (null = not read yet). */
+  slotGear: (PatchGear | null)[];
+  /** The set lists and favourites, kept by the app (one instance). */
+  setLists: SetListsApi;
   namesLoadProgress: number;
   /** True while the background pass is re-verifying cache-seeded names. */
   namesSyncing?: boolean;
@@ -118,6 +128,8 @@ export function PatchManagerSheet({
   onClose,
   connected,
   presetNames,
+  slotGear,
+  setLists,
   namesLoadProgress,
   namesSyncing = false,
   currentSlot,
@@ -150,6 +162,9 @@ export function PatchManagerSheet({
   // multi-select sits on top of those buttons without changing them.
   const [selection, setSelection] = useState<SlotSelection>(EMPTY_SELECTION);
   const selected = selection.anchor;
+  const [tab, setTab] = useState<SheetTab>('patches');
+  // Stage view: the set list full screen. Escape leaves it before it closes the sheet.
+  const [stage, setStage] = useState(false);
   const [irListOpen, setIrListOpen] = useState(false);
   const [irDialogOpen, setIrDialogOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -188,6 +203,8 @@ export function PatchManagerSheet({
   );
   const shownCurrent = currentSlot === null ? null : positionOf(order, currentSlot);
   const movedSet = useMemo(() => new Set(movedPositions(order)), [order]);
+  const pickerFilters = usePickerFilters(setLists, slotGear, presetNames, order, pending);
+  const shown = (on: boolean) => ({ display: on ? 'contents' : 'none' });
 
   useEffect(() => {
     if (open && connected) return;
@@ -199,6 +216,10 @@ export function PatchManagerSheet({
     setConfirmingMove(false);
     setAskDiscard(false);
   }, [open, connected]);
+
+  useEffect(() => {
+    if (!open) setStage(false);
+  }, [open]);
 
   let selectedLabel = '';
   if (selected !== null) selectedLabel = SysExCodec.slotToLabel(selected);
@@ -295,7 +316,9 @@ export function PatchManagerSheet({
     closeHandler.current = () => {
       // Esc while the IR loader is open belongs to the loader, not the sheet.
       if (writing || irDialogOpen) return;
-      if (askDiscard) {
+      if (stage) {
+        setStage(false);
+      } else if (askDiscard) {
         setAskDiscard(false);
       } else if (pending) {
         setAskDiscard(true);
@@ -444,7 +467,7 @@ export function PatchManagerSheet({
       onClose={handleClose}
       title="Patch Manager"
       placement="right"
-      maxWidth="max-w-2xl"
+      maxWidth={stage ? 'max-w-none' : 'max-w-2xl'}
       padding="p-0"
       className="flex flex-col"
       closeOnOverlayClick={!busy && !bulkRunning}
@@ -497,6 +520,9 @@ export function PatchManagerSheet({
         </button>
       </div>
 
+      {!stage && <SheetTabs tab={tab} onChange={setTab} />}
+
+      <div id="sheet-panel-patches" role="tabpanel" aria-labelledby="sheet-tab-patches" style={shown(tab === 'patches')}>
       {/* Editor-buffer file I/O: works offline, unlike the per-slot actions */}
       <div
         className="flex items-center gap-2 px-4 py-2 flex-shrink-0"
@@ -665,7 +691,7 @@ export function PatchManagerSheet({
       )}
 
       {/* Patch browser */}
-      <div className="flex-1 min-h-0 flex flex-col px-2 pb-2">
+      <div className="flex-1 min-h-[70dvh] sm:min-h-0 flex flex-col px-2 pb-2">
         <PatchPicker
           presetNames={previewNames}
           namesLoadProgress={namesLoadProgress}
@@ -674,6 +700,7 @@ export function PatchManagerSheet({
           multiSelected={selection.extra}
           onSelect={handleSelect}
           onActivate={handleActivateFromPicker}
+          filters={pickerFilters}
           reorder={{
             moved: movedSet,
             onMove: handleDragMove,
@@ -681,6 +708,7 @@ export function PatchManagerSheet({
             disabled: !connected || busy || bulkRunning || writing || confirmingMove,
           }}
         />
+      </div>
       </div>
 
       {errorMessage && (
@@ -720,6 +748,7 @@ export function PatchManagerSheet({
       {/* Selected-slot actions */}
       <div
         className="px-4 py-3 space-y-2 flex-shrink-0 max-h-[40dvh] overflow-y-auto"
+        hidden={tab !== 'patches'}
         style={{ borderTop: '1px solid var(--border-active)' }}
       >
         {renaming && selected !== null && (
@@ -947,6 +976,8 @@ export function PatchManagerSheet({
           </Button>
         </div>
 
+        <PatchSetListActions setLists={setLists} slots={selectedSlots} names={presetNames} hold={pending} />
+
         {/* Bulk actions */}
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
@@ -1043,6 +1074,25 @@ export function PatchManagerSheet({
           aria-hidden="true"
           tabIndex={-1}
           onChange={(e) => void handleZipPick(e)}
+        />
+      </div>
+
+      <div
+        id="sheet-panel-lists"
+        role="tabpanel"
+        aria-labelledby="sheet-tab-lists"
+        className="flex-1 min-h-0 flex-col"
+        style={{ display: tab === 'lists' ? 'flex' : 'none' }}
+      >
+        <SetListPanel
+          setLists={setLists}
+          presetNames={presetNames}
+          namesLoadProgress={namesLoadProgress}
+          currentSlot={currentSlot}
+          connected={connected}
+          onActivate={onActivate}
+          stage={stage}
+          onStageChange={setStage}
         />
       </div>
 

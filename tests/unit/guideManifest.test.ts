@@ -8,7 +8,7 @@ import {
 import { SECTION_BODIES } from '@/guide/sections';
 
 /**
- * The manifest is the single source of truth for sixteen public URLs, so the
+ * The manifest is the single source of truth for seventeen public URLs, so the
  * things that would silently break search — a duplicate slug, a title that
  * gets truncated in results, a renamed anchor that strands old deep links —
  * are asserted here rather than discovered in Search Console.
@@ -29,6 +29,7 @@ const LEGACY_IDS = [
   'drums',
   'remote',
   'patches',
+  'setlists',
   'irloader',
   'connect',
   'files',
@@ -37,7 +38,7 @@ const LEGACY_IDS = [
 
 describe('guide manifest', () => {
   it('has one entry per original guide section', () => {
-    expect(GUIDE_SECTIONS).toHaveLength(15);
+    expect(GUIDE_SECTIONS).toHaveLength(16);
   });
 
   it('keeps the original anchor ids, in order', () => {
