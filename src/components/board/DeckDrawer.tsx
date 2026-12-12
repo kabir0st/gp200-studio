@@ -6,6 +6,8 @@ interface DeckDrawerProps {
   onClose: () => void;
   title: string;
   children: ReactNode;
+  /** Tailwind max-width utility, for a drawer that needs more room than the usual one. */
+  maxWidth?: string;
 }
 
 /**
@@ -15,14 +17,14 @@ interface DeckDrawerProps {
  * trap / Escape / aria contract, and matches the centered placement of every
  * other non-sheet dialog (Effect Picker, Loop Station, Select Preset).
  */
-export function DeckDrawer({ open, onClose, title, children }: DeckDrawerProps) {
+export function DeckDrawer({ open, onClose, title, children, maxWidth = 'max-w-4xl' }: DeckDrawerProps) {
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title={title}
       placement="center"
-      maxWidth="max-w-4xl"
+      maxWidth={maxWidth}
       className="max-h-[88dvh] overflow-y-auto"
     >
       <div className="flex items-center justify-between mb-4">

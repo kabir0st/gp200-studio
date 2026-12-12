@@ -197,8 +197,8 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     title: 'Global EQ: the whole pedal’s own EQ',
     metaTitle: 'Edit the GP-200 Global EQ From Your Computer — GP200 Studio',
     metaDescription:
-      'Change the GP-200 Global EQ with real controls: Low Cut, four bands and High Cut. It applies to every patch, is not saved in a patch, and is read back.',
-    blurb: 'Low Cut, four bands and High Cut for the whole pedal, sent live and read back from the unit.',
+      'Shape the GP-200 Global EQ on a graph: drag the points of Low Cut, four bands and High Cut. It applies to every patch and is not saved in a patch.',
+    blurb: 'Drag Low Cut, four bands and High Cut on a graph, for the whole pedal. Sent live and read back from the unit.',
     lastmod: '2026-12-12',
     faq: [
       {
