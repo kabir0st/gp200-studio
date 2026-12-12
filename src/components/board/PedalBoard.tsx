@@ -683,6 +683,7 @@ export function PedalBoard({
         open={openDrawer === 'global_eq'}
         onClose={() => setOpenDrawer(null)}
         title="Global EQ"
+        maxWidth="max-w-5xl"
       >
         <GlobalEqPanel connected={connected} eq={globalEq} />
       </DeckDrawer>

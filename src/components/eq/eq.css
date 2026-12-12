@@ -1,0 +1,128 @@
+/* The Global EQ, drawn as a piece of gear: a dark display in both themes (its wrapper has .theme-dark, so
+   the tokens below are the dark ones either way). `color` on a band is its own colour. */
+
+.eq-unit {
+  background: var(--bg-deep);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  color: var(--text-primary);
+  overflow: hidden;
+  /* JetBrains Mono joins "ff": at this size "Off" looks struck through */
+  font-variant-ligatures: none;
+}
+
+/* ── graph ── */
+.eq-graph { position: relative; user-select: none; -webkit-user-select: none; }
+.eq-graph svg { display: block; width: 100%; touch-action: pan-y; }
+.eq-graph svg.dragging, .eq-graph svg.dragging * { cursor: grabbing; }
+
+.eq-grid line { stroke: #ffffff; stroke-opacity: 0.05; shape-rendering: crispEdges; }
+.eq-grid line.major { stroke-opacity: 0.11; }
+.eq-grid line.zero { stroke-opacity: 0.34; }
+.eq-grid text { fill: var(--text-muted); font: 400 10px var(--font-jetbrains-mono), ui-monospace, monospace; }
+
+.eq-band .area { fill: currentColor; fill-opacity: 0.24; }
+.eq-band .line { fill: none; stroke: currentColor; stroke-width: 1.25; stroke-opacity: 0.75; }
+.eq-band.selected .area { fill-opacity: 0.44; }
+.eq-band.selected .line { stroke-width: 1.75; stroke-opacity: 1; }
+.eq-band.off .line { stroke-opacity: 0.4; stroke-dasharray: 3 5; }
+.eq-total { fill: none; stroke: #f4f1ea; stroke-width: 2.5; stroke-linejoin: round; }
+.eq-ghost { fill: none; stroke: #f4f1ea; stroke-opacity: 0.5; stroke-width: 1.25; stroke-dasharray: 5 5; }
+.eq-curves.bypassed .area { fill-opacity: 0.12; }
+.eq-curves.bypassed .eq-total { stroke-opacity: 0.45; }
+
+.eq-point { cursor: grab; outline: none; }
+.eq-point .hit, .eq-grip .hit { fill: transparent; }
+.eq-point .dot { fill: currentColor; stroke: var(--bg-deep); stroke-width: 2; }
+.eq-point text {
+  fill: #0e0f11;
+  font: 700 10px var(--font-jetbrains-mono), ui-monospace, monospace;
+  pointer-events: none;
+}
+.eq-point .ring { fill: none; stroke: currentColor; stroke-width: 1.5; opacity: 0; }
+.eq-point:hover .ring { opacity: 0.6; }
+.eq-point.selected .ring { opacity: 1; }
+.eq-point.selected .dot { stroke: #ffffff; }
+.eq-graph svg:not([data-pointer]) .eq-point:focus-visible .ring { opacity: 1; stroke: var(--accent); stroke-width: 3; }
+.eq-point.off .dot { fill: var(--bg-deep); stroke: currentColor; stroke-dasharray: 3 2; }
+.eq-point.off text { fill: currentColor; }
+
+.eq-grip { cursor: ew-resize; }
+.eq-grip rect { fill: currentColor; stroke: var(--bg-deep); stroke-width: 1.5; }
+
+.eq-readout {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-active);
+  background: var(--bg-elevated);
+  font: 500 11px var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+/* ── sections ── */
+.eq-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--border-subtle); border-block: 1px solid var(--border-subtle); }
+.eq-chip { position: relative; display: flex; background: var(--bg-surface); min-width: 0; }
+.eq-chip.selected { background: var(--bg-elevated); box-shadow: inset 0 2px 0 currentColor; }
+.eq-chip-select { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 0 8px 10px; text-align: left; min-height: 52px; }
+.eq-chip-select:focus-visible, .eq-power:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.eq-chip-mark {
+  flex: none; width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: currentColor;
+}
+.eq-chip-mark span { color: #0e0f11; font: 700 10px var(--font-jetbrains-mono), ui-monospace, monospace; }
+.eq-chip.off .eq-chip-mark { background: transparent; border: 1.5px dashed currentColor; }
+.eq-chip.off .eq-chip-mark span { color: currentColor; }
+.eq-chip-text { min-width: 0; display: flex; flex-direction: column; font: 500 11px/1.35 var(--font-jetbrains-mono), ui-monospace, monospace; color: var(--text-primary); }
+.eq-chip-text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font-size: 10px; }
+.eq-chip.off .eq-chip-text { color: var(--text-muted); }
+
+.eq-power { flex: none; width: 34px; display: grid; place-items: center; color: var(--text-muted); }
+.eq-power[aria-checked='true'] { color: var(--accent); }
+.eq-power:hover { color: var(--text-primary); }
+
+/* ── dials ── */
+.eq-values { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 10px 8px 12px; }
+.eq-help { flex: 1 1 100%; color: var(--text-muted); font: 400 11px/1.45 var(--font-jetbrains-mono), ui-monospace, monospace; padding: 0 6px; }
+.eq-help.for-touch { display: none; }
+@media (hover: none) {
+  .eq-help.for-mouse { display: none; }
+  .eq-help.for-touch { display: block; }
+}
+.eq-dials { display: flex; gap: 6px; }
+.eq-level { border-left: 1px solid var(--border-subtle); padding-left: 8px; }
+.eq-dial { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 76px; }
+.eq-dial-label { color: var(--text-muted); font: 500 10px var(--font-jetbrains-mono), ui-monospace, monospace; letter-spacing: 0.06em; text-transform: uppercase; }
+.eq-dial-knob { cursor: ns-resize; touch-action: none; border-radius: 50%; outline: none; }
+.eq-dial-knob:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.eq-dial-knob .track, .eq-dial-knob .fill { fill: none; stroke-width: 4; stroke-linecap: round; }
+.eq-dial-knob .track { stroke: var(--knob-track); }
+.eq-dial-knob .fill { stroke: currentColor; }
+.eq-dial-knob .cap { fill: var(--bg-elevated); stroke: var(--border-active); }
+.eq-dial-knob:hover .cap, .eq-dial-knob.turning .cap { stroke: currentColor; }
+.eq-dial-knob .pointer { stroke: var(--text-primary); stroke-width: 2.5; stroke-linecap: round; }
+.eq-dial input {
+  width: 100%; min-height: 28px; padding: 0 4px;
+  text-align: center; color: var(--text-primary);
+  background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 4px;
+  font: 500 12px var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+.eq-dial input:hover { border-color: var(--border-active); }
+.eq-dial input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+
+@media (min-width: 768px) {
+  .eq-strip { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  /* help on the left, the band's dials in the middle, Level on the right */
+  .eq-values { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 20px; padding-inline: 16px; }
+  .eq-help { padding: 0; max-width: 34ch; }
+  .eq-dials { gap: 12px; }
+  .eq-dial { width: 84px; }
+  .eq-level { justify-self: end; padding-left: 20px; }
+}
+@media (pointer: coarse) {
+  .eq-dial input { min-height: 40px; font-size: 16px; }
+  .eq-power { width: 44px; }
+}

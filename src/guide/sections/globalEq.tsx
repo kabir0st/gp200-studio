@@ -12,69 +12,86 @@ export function GlobalEqBody() {
         panel. It needs a connected GP-200.
       </p>
       <p>
-        The panel is headed &quot;Global EQ · whole pedal&quot; and says
-        &quot;Applies to every patch. Not saved in a patch.&quot; That is
-        exactly how it works: the Global EQ belongs to the whole pedal, not to
-        the patch you have open. Loading, saving or changing a patch never
+        The panel says &quot;Applies to every patch. Not saved in a patch.&quot;
+        That is exactly how it works: the Global EQ belongs to the whole pedal,
+        not to the patch you have open. Loading, saving or changing a patch never
         changes it, and it is not in a <code>.prst</code> file.
       </p>
 
-      <H2>The controls</H2>
+      <H2>The graph</H2>
       <p>
-        There is a <strong>Level</strong> (0 to 100) with an on/off switch for
-        the whole Global EQ, and six sections from low to high. Each section has
-        its own on/off switch.
+        The graph runs from 20 Hz on the left to 20 kHz on the right. Up is
+        louder, down is quieter. Each of the six sections has its own colour and
+        its own point:
       </p>
       <List>
         <li>
-          <strong>Low Cut</strong>: a frequency from 20 Hz to 20 kHz, or{' '}
-          <strong>Off</strong> at the bottom end of the slider.
+          <strong>L</strong>, the <strong>Low Cut</strong>: a frequency from 20 Hz
+          to 20 kHz, or <strong>Off</strong>.
         </li>
         <li>
-          <strong>Band 1</strong>, <strong>Band 2</strong>, <strong>Band 3</strong>{' '}
-          and <strong>Band 4</strong>: each has a <strong>Frequency</strong>{' '}
-          (20 Hz to 20 kHz), a <strong>Q</strong> (0.1 to 10.0, how narrow the
-          band is) and a <strong>Gain</strong> (−20 dB to +20 dB).
+          <strong>1</strong> to <strong>4</strong>, the four bands: each has a{' '}
+          <strong>frequency</strong> (20 Hz to 20 kHz), a <strong>gain</strong>{' '}
+          (−20 dB to +20 dB) and a <strong>Q</strong> (0.1 to 10.0, how narrow the
+          band is).
         </li>
         <li>
-          <strong>High Cut</strong>: a frequency from 20 Hz to 20 kHz, or{' '}
-          <strong>Off</strong> at the top end of the slider.
+          <strong>H</strong>, the <strong>High Cut</strong>: a frequency from 20 Hz
+          to 20 kHz, or <strong>Off</strong>.
         </li>
       </List>
       <p>
-        Every value is shown in the units the pedal uses (Hz or kHz, dB, or a
-        plain number). A section that is switched off shows its controls
-        dimmed, but you can still move them, so you can set a band up first and
-        switch it on afterwards.
+        The white line is all of them together. After you change something, a
+        dashed line shows the EQ as it was before, so you can compare.
       </p>
 
-      <H2>Moving the controls</H2>
+      <H2>Shaping the sound</H2>
+      <List>
+        <li>
+          <strong>Drag a point</strong> sideways for frequency and up or down for
+          gain. Hold Shift to move ten times slower.
+        </li>
+        <li>
+          <strong>Turn the mouse wheel over a band&apos;s point</strong> to make it
+          narrower or wider (Q), or drag one of the two small grips beside the
+          selected band. On a phone, use the grips or the Q dial.
+        </li>
+        <li>
+          <strong>Double-click a band&apos;s point</strong> (double tap on a phone) to put
+          it back to 0 dB.
+        </li>
+        <li>
+          <strong>Drag L or H past the edge of the graph</strong> to switch that
+          cut Off. Drag it back in to use it again.
+        </li>
+        <li>
+          <strong>±6, ±12 and ±24 dB</strong> zoom the graph. It zooms out by
+          itself when a band needs the room.
+        </li>
+      </List>
       <p>
-        The frequency and Q sliders are not straight lines. They are
-        logarithmic, so that the low end and the high end both get room: the
-        middle of a frequency slider is a few hundred Hz, not 10 kHz. The gain
-        slider is a straight line with a small mark at 0 dB.
+        Under the graph, each section shows its values and has an on/off button.
+        Press one to bring up its dials. Turn a dial by dragging up or down, or
+        type the exact value in the box under it: 314, 1.5k and, for a cut, off
+        all work. Typing is only sent when you press Enter or leave the box. A
+        section that is switched off has a dashed outline, but you can still move
+        it, so you can set it up first and switch it on afterwards.
       </p>
       <p>
-        For an exact value use the <strong>−</strong> and <strong>+</strong>{' '}
-        buttons beside each slider for small steps, or type a number in the box
-        and press Enter (or leave the box). Typing is only sent when you finish
-        it, so half a number is never sent. In a cut's box you can also type{' '}
-        <em>off</em>. On a phone the buttons and boxes are large enough for a
-        finger.
+        The button at the top switches the whole Global EQ on or off, and{' '}
+        <strong>Level</strong> (0 to 100) is the dial at the bottom right.
       </p>
       <p>
-        With the keyboard, Tab moves between the controls. On a slider the arrow
-        keys move it a little, Page Up and Page Down a lot, and Home and End go
-        to the ends, which for a cut filter means Off. The switches work with
-        Space or Enter.
+        With the keyboard, Tab moves between the points and the dials. On a point,
+        left and right change the frequency, up and down the gain, and Page Up and
+        Page Down the Q. Hold Shift for smaller steps.
       </p>
 
       <H2>What happens when you change something</H2>
       <p>
         Each change is sent to the pedal as you move the control. After you stop,
         the app reads the Global EQ back from the pedal and compares it with
-        what you asked for. The line under the heading shows the result, and it
+        what you asked for. The line under the dials shows the result, and it
         says <strong>Confirmed on the pedal</strong> only when the pedal's own
         answer matched. If the pedal did not keep something, the panel says
         which value it holds instead, and shows what the pedal reported, not
@@ -102,9 +119,15 @@ export function GlobalEqBody() {
           audio output.
         </p>
         <p>
+          The curve is worked out from the values, not measured on the pedal.
+          Valeton does not publish the exact shape of its filters. The cuts are
+          drawn as 12 dB per octave filters.
+        </p>
+        <p>
           The editor software from the maker lists two more filters in the
-          Global EQ. The pedal's own menu does not show them, so this app does
-          not show them and does not touch them.
+          Global EQ, a low shelf and a high shelf. The pedal's own menu does not
+          show them, so this app does not draw them and does not touch them. If
+          one of them is switched on, the panel tells you.
         </p>
       </Note>
     </>

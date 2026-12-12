@@ -1,15 +1,14 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { eqScaleOf } from '@/components/globalEqScale';
-import type { EqScale } from '@/components/globalEqScale';
+import { EqDial } from '@/components/eq/EqDial';
+import { EqGraph } from '@/components/eq/EqGraph';
+import { EQ_LOOK, EQ_RANGES, fitRange } from '@/components/eq/eqGeometry';
+import type { EqRange, EqSectionId } from '@/components/eq/eqGeometry';
 import {
   EQ_SECTIONS,
   GLOBAL_EQ_LEVEL,
-  clampEqValue,
   eqCutIsOff,
   eqIsOn,
-  eqSpecOf,
   eqValueName,
   formatEqFreq,
   formatEqGain,
@@ -17,222 +16,84 @@ import {
 } from '@/core/globalEq';
 import type { EqSection, GlobalEqState } from '@/core/globalEq';
 import type { UseGlobalEqReturn } from '@/hooks/useGlobalEq';
+import '@/components/eq/eq.css';
 
 export interface GlobalEqPanelProps {
   connected: boolean;
   eq: UseGlobalEqReturn;
 }
 
-const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
-const SMALL_BTN =
-  `min-h-10 min-w-10 rounded border border-border-active text-text-secondary font-bold
-   hover:border-accent hover:text-accent disabled:opacity-40 ${FOCUS}`;
+/** On/off of the two shelves that only the maker's editor shows. The app never writes them. */
+const HIDDEN_SHELVES = [
+  { on: 3, label: 'low shelf' },
+  { on: 23, label: 'high shelf' },
+];
 
-/** The value as the pedal shows it. */
-function valueText(index: number, state: GlobalEqState, section?: EqSection): string {
-  const v = state.values[index];
-  if (section && index === section.freq && eqCutIsOff(state, section)) return 'Off';
-  switch (eqSpecOf(index)?.kind) {
-    case 'freq':
-      return formatEqFreq(v);
-    case 'gain':
-      return formatEqGain(v);
-    case 'q':
-      return formatEqQ(v);
-    default:
-      return String(Math.round(v));
-  }
-}
-
-interface NumberEntryProps {
-  index: number;
-  name: string;
-  value: number;
-  isOff: boolean;
-  /** The value that means OFF for a cut filter; undefined for everything else. */
-  offValue?: number;
-  onCommit: (value: number) => void;
-}
-
-/** Exact entry: typing is held back until Enter or leaving the box, so half a number is never sent. */
-function NumberEntry({ index, name, value, isOff, offValue, onCommit }: NumberEntryProps) {
-  const spec = eqSpecOf(index);
-  const [draft, setDraft] = useState<string | null>(null);
-  const shown = isOff ? '' : String(Number(value.toFixed(2)));
-
-  const commit = () => {
-    if (draft === null) return;
-    const text = draft.trim();
-    setDraft(null);
-    if (text === '') return;
-    if (offValue !== undefined && /^off$/i.test(text)) {
-      onCommit(offValue);
-      return;
-    }
-    const parsed = Number(text.replace(',', '.'));
-    if (!Number.isFinite(parsed)) return;
-    onCommit(clampEqValue(index, parsed));
-  };
-
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter') commit();
-    if (event.key === 'Escape') setDraft(null);
-  };
-
+function PowerIcon() {
   return (
-    <input
-      type="text"
-      inputMode="decimal"
-      aria-label={`${name}, exact value${spec?.unit ? ` in ${spec.unit}` : ''}`}
-      placeholder={isOff ? 'Off' : undefined}
-      value={draft ?? shown}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={commit}
-      onKeyDown={onKeyDown}
-      className={`w-20 min-h-10 rounded border border-border-active bg-bg-input px-2 text-sm text-center
-        text-text-primary tabular-nums ${FOCUS}`}
-    />
+    <svg viewBox="0 0 16 16" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" aria-hidden="true">
+      <path d="M8 1.8v5.4M4.6 3.9a5.2 5.2 0 1 0 6.8 0" />
+    </svg>
   );
 }
 
-interface EqControlProps {
-  index: number;
-  label: string;
+interface ChipProps {
+  section: EqSection;
   state: GlobalEqState;
-  section?: EqSection;
-  setValue: (index: number, value: number) => void;
+  selected: boolean;
+  onSelect: () => void;
+  setValue: UseGlobalEqReturn['setValue'];
 }
 
-/** One value: its name and reading, a slider, and buttons plus a box for exact steps. */
-function EqControl({ index, label, state, section, setValue }: EqControlProps) {
-  const scale = eqScaleOf(index) as EqScale;
-  const spec = eqSpecOf(index);
-  const id = useId();
-  const name = eqValueName(index);
-  const value = state.values[index];
-  const text = valueText(index, state, section);
-  const isCut = section !== undefined && index === section.freq && section.kind !== 'peak';
-  const isOff = isCut && text === 'Off';
-  const position = scale.toPosition(value);
-
+/** One section under the graph: what it is set to, its on/off, and a press to bring up its dials. */
+function SectionChip({ section, state, selected, onSelect, setValue }: ChipProps) {
+  const on = eqIsOn(state, section);
+  const { color, mark } = EQ_LOOK[section.id];
+  const freq = eqCutIsOff(state, section) ? 'Off' : formatEqFreq(state.values[section.freq]);
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-baseline justify-between gap-2">
-        <label htmlFor={id} className="text-label uppercase tracking-wider text-text-muted">
-          {label}
-        </label>
-        <b className="text-sm text-text-primary tabular-nums" data-testid={`value-${index}`}>
-          {text}
-        </b>
-      </div>
-      <div className="relative flex items-center">
-        <input
-          id={id}
-          type="range"
-          aria-label={name}
-          aria-valuetext={text}
-          min={scale.min}
-          max={scale.max}
-          step={scale.step}
-          value={position}
-          onChange={(event) => setValue(index, scale.toValue(Number(event.target.value)))}
-          className={`w-full h-10 accent-accent ${FOCUS}`}
-        />
-        {scale.kind === 'gain' && (
-          // the 0 dB mark
-          <span aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 h-4 w-px -translate-y-1/2 bg-text-muted opacity-60" />
-        )}
-      </div>
-      <div className="flex items-center justify-center gap-1">
-        <button
-          type="button"
-          aria-label={`${name}, lower`}
-          className={SMALL_BTN}
-          onClick={() => setValue(index, scale.nudge(value, -1))}
-        >
-          −
-        </button>
-        <NumberEntry
-          index={index}
-          name={name}
-          value={value}
-          isOff={isOff}
-          offValue={isCut ? (section?.kind === 'low-cut' ? spec?.min : spec?.max) : undefined}
-          onCommit={(v) => setValue(index, v)}
-        />
-        <button
-          type="button"
-          aria-label={`${name}, higher`}
-          className={SMALL_BTN}
-          onClick={() => setValue(index, scale.nudge(value, 1))}
-        >
-          +
-        </button>
-        {spec?.unit && <span className="text-caption text-text-muted w-6">{spec.unit}</span>}
-      </div>
+    <div
+      className={`eq-chip ${on && !eqCutIsOff(state, section) ? '' : 'off'} ${selected ? 'selected' : ''}`}
+      style={{ color }}
+      role="group"
+      aria-label={section.label}
+    >
+      <button type="button" className="eq-chip-select" aria-pressed={selected} onClick={onSelect}>
+        <span className="eq-chip-mark" aria-hidden="true"><span>{mark}</span></span>
+        <span className="eq-chip-text">
+          {section.label}
+          <span>{freq}</span>
+          {section.gain !== undefined && <span>{formatEqGain(state.values[section.gain])}</span>}
+        </span>
+      </button>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label={eqValueName(section.on)}
+        title={on ? `Switch ${section.label} off` : `Switch ${section.label} on`}
+        className="eq-power"
+        onClick={() => setValue(section.on, on ? 0 : 1)}
+      >
+        <PowerIcon />
+      </button>
     </div>
   );
 }
 
-interface OnOffProps {
-  label: string;
-  on: boolean;
-  onToggle: () => void;
-}
-
-function OnOffSwitch({ label, on, onToggle }: OnOffProps) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={onToggle}
-      className={`min-h-10 min-w-16 rounded border px-3 text-label font-bold uppercase tracking-wider ${FOCUS}
-        ${on ? 'border-accent bg-accent text-bg-primary' : 'border-border-active text-text-secondary hover:border-accent'}`}
-    >
-      {on ? 'On' : 'Off'}
-    </button>
-  );
-}
-
-function SectionCard({ section, state, setValue }: { section: EqSection; state: GlobalEqState; setValue: EqControlProps['setValue'] }) {
-  const on = eqIsOn(state, section);
-  return (
-    <section
-      aria-label={section.label}
-      className="flex flex-col gap-3 rounded border border-border-subtle p-3 min-w-0"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-bold tracking-wider uppercase text-text-primary">{section.label}</h3>
-        <OnOffSwitch label={eqValueName(section.on)} on={on} onToggle={() => setValue(section.on, on ? 0 : 1)} />
-      </div>
-      {/* A section that is off keeps working controls: dimmed, not locked. */}
-      <div className={`flex flex-col gap-3 ${on ? '' : 'opacity-60'}`} data-dimmed={on ? undefined : 'true'}>
-        <EqControl index={section.freq} label="Frequency" state={state} section={section} setValue={setValue} />
-        {section.q !== undefined && (
-          <EqControl index={section.q} label="Q" state={state} section={section} setValue={setValue} />
-        )}
-        {section.gain !== undefined && (
-          <EqControl index={section.gain} label="Gain" state={state} section={section} setValue={setValue} />
-        )}
-      </div>
-    </section>
-  );
-}
-
 const STATUS_STYLE: Record<UseGlobalEqReturn['status'], string> = {
-  idle: 'border-border-subtle text-text-muted',
-  reading: 'border-border-subtle text-text-secondary',
-  writing: 'border-border-active text-text-secondary',
-  confirmed: 'border-accent-green text-accent-green',
-  differs: 'border-accent-red text-accent-red',
-  error: 'border-accent-red text-accent-red',
+  idle: 'text-text-muted',
+  reading: 'text-text-secondary',
+  writing: 'text-text-secondary',
+  confirmed: 'text-accent-green',
+  differs: 'text-accent-red',
+  error: 'text-accent-red',
 };
 
 export function GlobalEqPanel({ connected, eq }: GlobalEqPanelProps) {
-  const { state, status, message, read } = eq;
+  const { state, status, message, read, setValue } = eq;
   const asked = useRef(false);
+  const [selected, setSelected] = useState<EqSectionId>('band1');
+  const [range, setRange] = useState<EqRange>(12);
 
   // Ask the pedal once when this first shows connected with nothing loaded.
   useEffect(() => {
@@ -247,16 +108,10 @@ export function GlobalEqPanel({ connected, eq }: GlobalEqPanelProps) {
   }, [connected, state, read]);
 
   const intro = (
-    <div className="flex flex-col gap-1">
-      <p className="font-bold tracking-wider uppercase text-text-primary text-sm">Global EQ · whole pedal</p>
-      <p className="text-caption text-text-secondary">
-        Applies to every patch. Not saved in a patch. It is the pedal&apos;s own Global EQ menu: it does not
-        change the open patch and it does not affect the USB audio output.
-      </p>
-      <p className="text-caption text-text-secondary">
-        Take care with big boosts: protect your hearing.
-      </p>
-    </div>
+    <p className="text-caption text-text-secondary">
+      Applies to every patch. Not saved in a patch. It does not affect the USB audio output. Take care with big
+      boosts: protect your hearing.
+    </p>
   );
 
   if (!connected) {
@@ -286,59 +141,162 @@ export function GlobalEqPanel({ connected, eq }: GlobalEqPanelProps) {
     );
   }
 
-  const masterOn = state.masterOn;
+  const { masterOn, values } = state;
   const busy = status === 'reading';
+  const section = EQ_SECTIONS.find((s) => s.id === selected) ?? EQ_SECTIONS[0];
+  const { color } = EQ_LOOK[section.id];
+  const shownRange = fitRange(range, state);
+  const shelves = HIDDEN_SHELVES.filter((s) => values[s.on] >= 0.5).map((s) => s.label);
 
   return (
-    <div className="font-mono-display flex flex-col gap-4" aria-busy={busy}>
+    <div className="font-mono-display flex flex-col gap-3" aria-busy={busy}>
       {intro}
 
-      <div
-        className={`flex flex-wrap items-center gap-2 rounded border px-3 py-2 text-sm ${STATUS_STYLE[status]}`}
-        data-status={status}
-      >
-        {status === 'confirmed' && <b>Confirmed on the pedal</b>}
-        {status === 'writing' && <b>Sending to the pedal…</b>}
-        <p role="status" aria-live="polite" className="m-0">
-          {message}
-        </p>
-      </div>
-
-      <div className="flex flex-col gap-3 rounded border border-border-subtle p-3">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-bold tracking-wider uppercase text-text-primary">Global EQ</h3>
+      <div className="theme-dark eq-unit">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
           {masterOn !== null && (
-            <OnOffSwitch label="Global EQ on/off" on={masterOn} onToggle={() => eq.setMaster(!masterOn)} />
+            <button
+              type="button"
+              role="switch"
+              aria-checked={masterOn}
+              aria-label="Global EQ on/off"
+              onClick={() => eq.setMaster(!masterOn)}
+              className={`min-h-9 rounded border px-3 flex items-center gap-2 text-label font-bold uppercase tracking-wider
+                focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent
+                ${masterOn ? 'border-accent bg-accent text-bg-primary' : 'border-border-active text-text-secondary hover:border-accent'}`}
+            >
+              <PowerIcon />
+              {masterOn ? 'EQ is on' : 'EQ is off'}
+            </button>
           )}
+          {masterOn === false && (
+            <p className="text-caption text-text-secondary">You can set it up now and switch it on when you&apos;re ready.</p>
+          )}
+          <div className="ml-auto flex items-center" role="group" aria-label="Graph range">
+            {EQ_RANGES.map((r) => (
+              <button
+                key={r}
+                type="button"
+                aria-pressed={shownRange === r}
+                onClick={() => setRange(r)}
+                className={`min-h-9 px-2 text-label focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent
+                  ${shownRange === r ? 'text-text-primary font-bold' : 'text-text-muted hover:text-text-primary'}`}
+              >
+                ±{r} dB
+              </button>
+            ))}
+          </div>
         </div>
-        <EqControl index={GLOBAL_EQ_LEVEL} label="Level" state={state} setValue={eq.setValue} />
+
+        <EqGraph
+          state={state}
+          before={eq.canRestore ? eq.before : null}
+          range={range}
+          selected={selected}
+          onSelect={setSelected}
+          setValue={setValue}
+        />
+
+        <div className="eq-strip">
+          {EQ_SECTIONS.map((s) => (
+            <SectionChip
+              key={s.id}
+              section={s}
+              state={state}
+              selected={s.id === selected}
+              onSelect={() => setSelected(s.id)}
+              setValue={setValue}
+            />
+          ))}
+        </div>
+
+        <div className="eq-values">
+          <p className="eq-help for-mouse">
+            {section.kind === 'peak'
+              ? 'Drag a point to set frequency and gain. Turn the wheel over it, or drag the grips beside it, to set its width (Q). Double-click: 0 dB. Shift: slower.'
+              : 'Drag the point left or right. Past the edge of the graph is Off. Shift: slower.'}
+          </p>
+          <p className="eq-help for-touch">
+            {section.kind === 'peak'
+              ? 'Drag a point to set frequency and gain. Drag the grips beside it to set its width (Q). Double tap: 0 dB.'
+              : 'Drag the point left or right. Past the edge of the graph is Off.'}
+          </p>
+          <div role="group" aria-label={`${section.label} values`} className="eq-dials">
+            <EqDial
+              key={section.freq}
+              index={section.freq}
+              label="Freq"
+              value={values[section.freq]}
+              text={eqCutIsOff(state, section) ? 'Off' : formatEqFreq(values[section.freq])}
+              color={color}
+              setValue={setValue}
+            />
+            {section.gain !== undefined && (
+              <EqDial
+                key={section.gain}
+                index={section.gain}
+                label="Gain"
+                value={values[section.gain]}
+                text={formatEqGain(values[section.gain])}
+                color={color}
+                setValue={setValue}
+              />
+            )}
+            {section.q !== undefined && (
+              <EqDial
+                key={section.q}
+                index={section.q}
+                label="Q"
+                value={values[section.q]}
+                text={formatEqQ(values[section.q])}
+                color={color}
+                setValue={setValue}
+              />
+            )}
+          </div>
+          <div className="eq-dials eq-level">
+            <EqDial
+              index={GLOBAL_EQ_LEVEL}
+              label="Level"
+              value={values[GLOBAL_EQ_LEVEL]}
+              text={String(Math.round(values[GLOBAL_EQ_LEVEL]))}
+              color="var(--accent)"
+              setValue={setValue}
+            />
+          </div>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-        {EQ_SECTIONS.map((section) => (
-          <SectionCard key={section.id} section={section} state={state} setValue={eq.setValue} />
-        ))}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className={`flex-1 min-w-56 text-caption ${STATUS_STYLE[status]}`} data-status={status}>
+          {status === 'confirmed' && <><b>Confirmed on the pedal</b>{' · '}</>}
+          <span role="status" aria-live="polite">{message}</span>
+        </div>
+        <Button variant="ghost" size="sm" className="min-h-10" disabled={busy} onClick={() => void read()}>
+          Read again
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          className="min-h-10"
+          disabled={!eq.canRestore}
+          title="The values the pedal had before this app changed anything this time"
+          onClick={() => void eq.restore()}
+        >
+          Put back the values from before
+        </Button>
       </div>
 
-      <div className="flex flex-col gap-2 items-start">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" className="min-h-10" disabled={busy} onClick={() => void read()}>
-            Read again
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="min-h-10"
-            disabled={!eq.canRestore}
-            onClick={() => void eq.restore()}
-          >
-            Put back the values from before
-          </Button>
-        </div>
-        <p className="text-caption text-text-muted">
-          &ldquo;Before&rdquo; means the values the pedal had before this app changed anything this time.
+      <p className="text-caption text-text-muted">
+        {eq.canRestore && 'Dashed line: the EQ before your changes. '}
+        The curve is worked out from the values, not measured.
+      </p>
+      {shelves.length > 0 && (
+        <p className="text-caption text-text-secondary">
+          The pedal also has a {shelves.join(' and a ')} switched on, set in the maker&apos;s own editor. It isn&apos;t
+          in this graph, and this app leaves it alone.
         </p>
-      </div>
+      )}
     </div>
   );
 }
