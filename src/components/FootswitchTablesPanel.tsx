@@ -19,6 +19,8 @@ export interface FootswitchTablesPanelProps {
   connected: boolean;
   read: () => Promise<FsTables>;
   write: (edits: FsEdit[], activeMode?: FsModeIndex | null) => Promise<FsWriteResult>;
+  /** Told how many changes are unapplied, and 0 when the panel goes away. */
+  onPendingChange?: (count: number) => void;
 }
 
 type Draft = Record<FsModeIndex, number[]>;
@@ -152,7 +154,12 @@ function RowShell({ label, changed, children }: RowShellProps) {
   );
 }
 
-export function FootswitchTablesPanel({ connected, read, write }: FootswitchTablesPanelProps) {
+export function FootswitchTablesPanel({
+  connected,
+  read,
+  write,
+  onPendingChange,
+}: FootswitchTablesPanelProps) {
   const [load, setLoad] = useState<Load>('loading');
   const [loadError, setLoadError] = useState('');
   const [tables, setTables] = useState<FsTables | null>(null);
@@ -201,6 +208,18 @@ export function FootswitchTablesPanel({ connected, read, write }: FootswitchTabl
     if (!connected) return undefined;
     return loadTables();
   }, [connected, loadTables]);
+
+  const pendingNow =
+    tables && draft
+      ? diffFsTables(tables, draft).length +
+        (wantedMode !== null && wantedMode !== tables.activeMode ? 1 : 0)
+      : 0;
+  const reportRef = useRef(onPendingChange);
+  reportRef.current = onPendingChange;
+  useEffect(() => {
+    reportRef.current?.(pendingNow);
+  }, [pendingNow]);
+  useEffect(() => () => reportRef.current?.(0), []);
 
   if (!connected) {
     return (
@@ -465,7 +484,7 @@ export function FootswitchTablesPanel({ connected, read, write }: FootswitchTabl
 
       {pendingCount > 0 && !busy && (
         <p className="text-caption text-text-muted">
-          Unapplied changes are lost when you close this.
+          Unapplied changes are lost if you discard them when closing this.
         </p>
       )}
       {busy && (

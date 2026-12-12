@@ -38,6 +38,8 @@ import { DeckDrawer } from './DeckDrawer';
 import { FxScenarioPicker } from '@/components/FxScenarioPicker';
 import type { DeviceModelId } from '@/core/deviceModel';
 import { FootswitchTablesPanel } from '@/components/FootswitchTablesPanel';
+import { useFsDraftGuard } from '@/components/useFsDraftGuard';
+import { DiscardFsPrompt } from '@/components/ui/DiscardFsPrompt';
 import type { FsEdit, FsModeIndex, FsTables, FsWriteResult } from '@/core/footswitchTables';
 import { PatchDetailsPanel } from '@/components/PatchDetailsPanel';
 import { Dialog } from '@/components/ui/Dialog';
@@ -266,6 +268,8 @@ export function PedalBoard({
   // persisted: it is a per-window fit, and the same browser on a desk should
   // not inherit the choice made on a tablet.
   const [chromeOpen, setChromeOpen] = useState(false);
+
+  const fsGuard = useFsDraftGuard(openDrawer === 'patch', patchTab, () => setOpenDrawer(null), selectPatchTab);
 
   function selectPatchTab(id: string) {
     if (id === 'details' || id === 'exp' || id === 'ctrl' || id === 'fsmap' || id === 'bulk') {
@@ -511,14 +515,14 @@ export function PedalBoard({
           across patches. */}
       <DeckDrawer
         open={openDrawer === 'patch'}
-        onClose={() => setOpenDrawer(null)}
+        onClose={fsGuard.requestClose}
         title="Patch Settings"
       >
         <Tabs
           tabs={PATCH_SETTINGS_TABS}
           active={patchTab}
           ariaLabel="Patch settings sections"
-          onSelect={selectPatchTab}
+          onSelect={fsGuard.requestTab}
         />
         <div role="tabpanel" className="pt-4">
           {patchTab === 'details' && (
@@ -552,6 +556,7 @@ export function PedalBoard({
               connected={connected}
               read={onReadFootswitchTables}
               write={onWriteFootswitchChanges}
+              onPendingChange={fsGuard.setPending}
             />
           )}
           {patchTab === 'bulk' && (
@@ -564,6 +569,9 @@ export function PedalBoard({
             />
           )}
         </div>
+        {fsGuard.ask && (
+          <DiscardFsPrompt onKeep={fsGuard.keepEditing} onDiscard={fsGuard.discard} />
+        )}
       </DeckDrawer>
 
       {/* The loop station is a big centred dialog (same footprint as the effect

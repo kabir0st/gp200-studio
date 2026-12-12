@@ -51,10 +51,13 @@ describe('FootswitchTablesPanel', () => {
     expect(screen.getByRole('radio', { name: 'Stomp' }).getAttribute('aria-checked')).toBe('true');
     expect(select('FS1 tap action').selectedOptions[0].textContent).toBe('Patch -');
     expect(select('FS3 hold action').selectedOptions[0].textContent).toBe('Looper');
-    expect(select('FS1 + FS5 action')).toBeTruthy();
+    for (const pair of ['FS1 + FS5', 'FS5 + FS6', 'FS6 + FS7', 'FS7 + FS8']) {
+      expect(select(`${pair} action`)).toBeTruthy();
+    }
+    expect(screen.queryByLabelText('FS2 + FS6 action')).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: 'Patch' }));
     expect(select('FS1 tap action').selectedOptions[0].textContent).toBe('Bank -');
-    expect(select('FS4 + FS8 action').selectedOptions[0].textContent).toBe('Midi');
+    expect(select('FS7 + FS8 action').selectedOptions[0].textContent).toBe('Midi');
   });
 
   it('shows a Retry when the pedal does not answer', async () => {
@@ -79,7 +82,7 @@ describe('FootswitchTablesPanel', () => {
     const row = screen.getByRole('group', { name: 'FS3' });
     expect(row.getAttribute('data-changed')).toBe('true');
     expect(within(row).getByText('Changed (was Looper)')).toBeTruthy();
-    expect(screen.getByText('Unapplied changes are lost when you close this.')).toBeTruthy();
+    expect(screen.getByText('Unapplied changes are lost if you discard them when closing this.')).toBeTruthy();
     fireEvent.click(apply());
     await screen.findByText('Written to the pedal and read back identical');
     expect(write).toHaveBeenCalledTimes(1);
