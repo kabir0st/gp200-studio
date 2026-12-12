@@ -32,6 +32,7 @@ const LEGACY_IDS = [
   'patches',
   'setlists',
   'irloader',
+  'namimport',
   'loudness',
   'connect',
   'files',
@@ -41,7 +42,7 @@ const LEGACY_IDS = [
 
 describe('guide manifest', () => {
   it('has one entry per original guide section', () => {
-    expect(GUIDE_SECTIONS).toHaveLength(19);
+    expect(GUIDE_SECTIONS).toHaveLength(20);
   });
 
   it('keeps the original anchor ids, in order', () => {

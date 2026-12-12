@@ -40,6 +40,13 @@ import type { GP200Preset } from '@/core/types';
  *    the pedal answers no query for about 1.5 s after the last frame (it was 1
  *    to 2 s on a GP-200, 2026-12). A new message starting at offset 0 restarts
  *    the assembly; a full upload right after a partial one worked.
+ *  - The 10 SnapTone slots work like the User IRs with other records: a 0x1012
+ *    name query (same payload shape, same reply layout, name "SnapTone" and flag
+ *    1 when never loaded), an 8220 byte 0x1013 upload (u16 slot, u16 0, u32 sum
+ *    of the 8192 byte blob field, 16 byte name, blob field) in 69 frames of 254
+ *    bytes, and a 0x1014 {u16 slot, u16 status} confirmation, status 1 = stored.
+ *    These layouts come from VLTN-Tone-Studio's notes; not yet confirmed on a
+ *    real pedal.
  *  - The Global EQ is 31 float32 in the state dump (record 0x1004) and its master
  *    ON/OFF the u16 at offset 0x3A of record 0x1007. One float is written by a
  *    0x1005 frame (index, float32), the master by 0x1008 id 0x1E; both are echoed
@@ -93,6 +100,8 @@ export const SEED_FS_TABLES: Record<0 | 1 | 2, number[]> = {
   2: new Array(20).fill(0),
 };
 
+const SNAPTONE_FIELD = 0x2000;
+
 /** The manual's defaults in this app's map of the 31 floats (see src/core/globalEq.ts). */
 export function seedGlobalEq(): number[] {
   const f = new Array<number>(31).fill(0);
@@ -130,6 +139,14 @@ export interface FakePedalOptions {
   dropIrFrames?: Iterable<number>;
   /** User IR slots whose uploads are ignored. */
   irFailSlots?: Iterable<number>;
+  /** Status the pedal answers a SnapTone upload with; anything but 1 stores nothing. */
+  snapToneStatus?: number;
+  /** Store a SnapTone but never confirm it. */
+  silentSnapToneResult?: boolean;
+  /** Never answer a SnapTone name query. */
+  silentSnapToneNameReads?: boolean;
+  /** SnapTone slots whose uploads are ignored. */
+  snapToneFailSlots?: Iterable<number>;
   /** Ignore every rename (the name stays as it was). */
   ignoreRenames?: boolean;
   /** Never answer a name read once a rename has been received. */
@@ -217,6 +234,15 @@ export class FakePedal {
   readonly irNameQueries: number[] = [];
   /** Completed User IR uploads received, accepted or not. */
   readonly irUploads: { slot: number; name: string; accepted: boolean }[] = [];
+  /** The blob last stored in each SnapTone slot (8192 byte field). */
+  readonly snapToneBlobs: Uint8Array[] = Array.from({ length: SNAPTONE_SLOTS }, () => new Uint8Array(SNAPTONE_FIELD));
+  /** Slots asked for their SnapTone name, in order, answered or not. */
+  /** Completed SnapTone uploads received, accepted or not. */
+  readonly snapToneUploads: { slot: number; name: string; accepted: boolean }[] = [];
+  snapToneStatus: number;
+  silentSnapToneResult: boolean;
+  silentSnapToneNameReads: boolean;
+  readonly snapToneFailSlots: Set<number>;
   irStatus: number;
   silentIrResult: boolean;
   silentIrNameReads: boolean;
@@ -235,6 +261,10 @@ export class FakePedal {
     this.silentIrNameReads = options.silentIrNameReads ?? false;
     this.dropIrFrames = new Set(options.dropIrFrames ?? []);
     this.irFailSlots = new Set(options.irFailSlots ?? []);
+    this.snapToneStatus = options.snapToneStatus ?? 1;
+    this.silentSnapToneResult = options.silentSnapToneResult ?? false;
+    this.silentSnapToneNameReads = options.silentSnapToneNameReads ?? false;
+    this.snapToneFailSlots = new Set(options.snapToneFailSlots ?? []);
     this.ignoreRenames = options.ignoreRenames ?? false;
     this.silentReadsAfterRename = options.silentReadsAfterRename ?? false;
     this.renameStoresAs = options.renameStoresAs;
@@ -316,7 +346,7 @@ export class FakePedal {
       this.rename(type === 0x100C ? 'ir' : 'snaptone', data);
       return;
     }
-    const irFrame = cmd === 0x12 && (this.partial?.ir || (offset === 0 && type === 0x100A));
+    const irFrame = cmd === 0x12 && (this.partial?.ir || (offset === 0 && (type === 0x100A || type === 0x1013)));
     if (irFrame && this.dropIrFrames.has(Math.floor(offset / IR_FRAME_BYTES) + 1)) return;
     // Handshake requests, answered by shape rather than content.
     if (cmd === 0x11 && sub === 0x12) return; // enter editor mode: no reply
@@ -472,6 +502,10 @@ export class FakePedal {
       this.irUpload(message);
       return;
     }
+    if (cmd === 0x12 && type === 0x1013) {
+      this.snapToneUpload(message);
+      return;
+    }
     if (type === 0x2003) {
       this.save(message);
       return;
@@ -501,7 +535,7 @@ export class FakePedal {
   private snapToneNameQuery(message: Uint8Array) {
     const slot = message[4] | (message[5] << 8);
     this.snapToneNameQueries.push(slot);
-    if (this.silentIrNameReads || slot >= SNAPTONE_SLOTS) return;
+    if (this.silentIrNameReads || this.silentSnapToneNameReads || slot >= SNAPTONE_SLOTS) return;
     if (this.silentReadsAfterRename && this.toneRenames.length > 0) return;
     const { name, flag, sum } = this.snapToneSlots[slot];
     this.emit([this.nameReply(0x1012, slot, flag, sum, name)]);
@@ -528,6 +562,29 @@ export class FakePedal {
     if (this.ignoreRenames || !entry) return;
     entry.name = (this.renameStoresAs ? this.renameStoresAs(name) : name).slice(0, 15);
     if (entry.flag !== 1) entry.flag = 0; // a filled slot stays filled; an empty one keeps its flag
+  }
+
+  /** A whole 0x1013 message: checked like the real one, then stored and confirmed. */
+  private snapToneUpload(message: Uint8Array) {
+    const view = new DataView(message.buffer, message.byteOffset, message.byteLength);
+    const slot = view.getUint16(4, true);
+    let name = '';
+    for (let i = 12; i < 28 && message[i] !== 0; i++) name += String.fromCharCode(message[i]);
+    const field = message.subarray(28);
+    let sum = 0;
+    for (const byte of field) sum += byte;
+    const accepted = message.length === 8220 && view.getUint16(2, true) === 8216
+      && slot < SNAPTONE_SLOTS && !this.snapToneFailSlots.has(slot) && view.getUint32(8, true) === sum >>> 0;
+    this.snapToneUploads.push({ slot, name, accepted });
+    if (!accepted) return;
+    if (this.snapToneStatus === 1) {
+      this.snapToneSlots[slot] = { name, flag: 0, sum: sum >>> 0 };
+      this.snapToneBlobs[slot] = field.slice();
+    }
+    if (this.silentSnapToneResult) return;
+    const body = new Uint8Array(8);
+    body.set([slot & 0xFF, slot >> 8, this.snapToneStatus & 0xFF, this.snapToneStatus >> 8]);
+    setTimeout(() => this.emit([this.irRecord(0x1014, body)]), IR_RESULT_DELAY_MS);
   }
 
   private irRecord(type: number, body: Uint8Array): Uint8Array {

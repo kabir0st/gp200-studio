@@ -1,0 +1,38 @@
+Test fixtures for the NAM renderer (src/core/nam).
+
+nam_core_a2.nam
+  The A2 example model "example_models/A2.nam" (commit b5a68c3) of
+  sdatkinson/NeuralAmpModelerCore. MIT License, Copyright (c) 2023 Steven Atkinson.
+
+wavenet_a1_standard.nam
+  "example_models/wavenet_a1_standard.nam" of sdatkinson/NeuralAmpModelerCore
+  (byte-identical to the file in that repo, git blob f6a6df9, checked 2026-12-12).
+  MIT License, Copyright (c) 2023 Steven Atkinson.
+
+nam_core_a2.lcg3003.f32
+  Reference output (3003 float32 samples, little endian) rendered with
+  NeuralAmpModelerCore's A2 fast path (NAM/wavenet/a2_fast.cpp, commit baf1bf8),
+  Reset(48000, 1024) then 1024-frame blocks, from the Park-Miller noise described
+  in tests/unit/nam.test.ts.
+  MIT License, Copyright (c) 2023 Steven Atkinson.
+
+The files were first taken from VLTN-Tone-Studio (GPL-3.0), whose gp5/NOTICE.md
+credits the NeuralAmpModelerCore files as above; nam_core_a2.nam and
+wavenet_a1_standard.nam were then compared with the NeuralAmpModelerCore repo
+itself (git blob ids 5ce1229 and f6a6df9 match).
+
+MIT License text for the NeuralAmpModelerCore files:
+Copyright (c) 2023 Steven Atkinson
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in the
+Software without restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions: The above copyright notice and this
+permission notice shall be included in all copies or substantial portions of the
+Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
