@@ -146,6 +146,11 @@ export class FakePedal {
     this.act(cmd, message);
   }
 
+  /** The player picks another patch on the pedal itself. */
+  stomp(slot: number) {
+    this.select(slot);
+  }
+
   /** Forget an unfinished message, as the pedal does after a pause. */
   forgetPartial() {
     this.partial = null;

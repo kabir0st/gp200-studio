@@ -813,18 +813,16 @@ function App() {
     if (midiDevice.namesLoadProgress < 256) midiDevice.loadPresetNames();
   }
 
-  // Landing "open current preset": the auto-load effect only fires on the
-  // connect transition, so after a deck CLOSE the handshake preset is still
-  // cached; fall back to a fresh pull if it isn't.
+  // Landing "open current preset", for coming back after a deck CLOSE: the
+  // auto-load effect only fires on the connect transition. Read the slot again
+  // rather than use the handshake's copy, which is of whatever was selected and
+  // stored back then. SAVE would put that patch's name on the current one.
   async function handleOpenCurrent() {
-    markEditorEntry('device');
-    if (midiDevice.currentPreset) {
-      loadPreset(midiDevice.currentPreset);
-      return;
-    }
     if (midiDevice.currentSlot === null) return;
     try {
-      loadPreset(await midiDevice.pullPreset(midiDevice.currentSlot));
+      const pulled = await midiDevice.pullPreset(midiDevice.currentSlot);
+      markEditorEntry('device');
+      loadPreset(pulled);
       setLoadError(null);
     } catch {
       setLoadError('Failed to load preset from device');
