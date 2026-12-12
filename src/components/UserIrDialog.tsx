@@ -493,12 +493,12 @@ function UserIrBody({ onClose, connected, readSlots, upload, uploading, setUploa
                     type="checkbox"
                     className="mt-0.5 w-5 h-5 shrink-0"
                     checked={options.makeLouder}
-                    disabled={uploading || ir.headroomDb <= 0}
+                    disabled={uploading || ir.headroomDb < 0.05}
                     onChange={(e) => setOptions({ ...options, makeLouder: e.target.checked })}
                   />
                   <span>
                     Make it louder
-                    {ir.headroomDb > 0
+                    {ir.headroomDb >= 0.05
                       ? `: raise it by ${ir.headroomDb.toFixed(1)} dB so its highest peak just fits`
                       : ' (not needed: this IR already uses the full range)'}
                   </span>
