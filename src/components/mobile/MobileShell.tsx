@@ -8,6 +8,7 @@ import { BulkApplySection } from '@/components/BulkApplySection';
 import { DrumMachinePanel } from '@/components/board/DrumMachinePanel';
 import { FxLoopArrows } from '@/components/FxLoopArrows';
 import { FxScenarioPicker } from '@/components/FxScenarioPicker';
+import { FootswitchTablesPanel } from '@/components/FootswitchTablesPanel';
 import { PatchDetailsPanel } from '@/components/PatchDetailsPanel';
 import { ControllerPanel } from '@/components/ControllerPanel';
 import { FootswitchPanel } from '@/components/FootswitchPanel';
@@ -26,12 +27,13 @@ import './pedals.css';
 
 type Sheet = 'fxloop' | 'patch' | 'meta' | null;
 
-type PatchSettingsTab = 'details' | 'exp' | 'ctrl' | 'bulk';
+type PatchSettingsTab = 'details' | 'exp' | 'ctrl' | 'fsmap' | 'bulk';
 
 const PATCH_SETTINGS_TABS = [
   { id: 'details', label: 'Details' },
   { id: 'exp', label: 'Expression' },
   { id: 'ctrl', label: 'Footswitches' },
+  { id: 'fsmap', label: 'Footswitch actions' },
   { id: 'bulk', label: 'Bulk Apply' },
 ];
 
@@ -84,6 +86,8 @@ export default function MobileShell({
   onCtrlBlockToggle,
   onCtrlClear,
   onOpenPatchManager,
+  onReadFootswitchTables,
+  onWriteFootswitchChanges,
   onActivateSlot,
   onOpenGuide,
   onPanelOpen,
@@ -124,7 +128,7 @@ export default function MobileShell({
   const [patchTab, setPatchTab] = useState<PatchSettingsTab>('exp');
 
   function selectPatchTab(id: string) {
-    if (id === 'exp' || id === 'ctrl' || id === 'bulk') {
+    if (id === 'details' || id === 'exp' || id === 'ctrl' || id === 'fsmap' || id === 'bulk') {
       setPatchTab(id);
     }
   }
@@ -401,6 +405,13 @@ export default function MobileShell({
               onCtrlClear={onCtrlClear}
               deviceModel={deviceModel}
               onDeviceModelChange={onDeviceModelChange}
+            />
+          )}
+          {patchTab === 'fsmap' && (
+            <FootswitchTablesPanel
+              connected={connected}
+              read={onReadFootswitchTables}
+              write={onWriteFootswitchChanges}
             />
           )}
           {patchTab === 'bulk' && (

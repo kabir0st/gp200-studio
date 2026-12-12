@@ -3,14 +3,14 @@
 //
 // Wire format: the 0x12/0x08 settings-write family (SysExCodec.buildFsMode /
 // buildFsTarget / buildFsCombo / buildAutoCabMatch), decoded 2026-07-18 from
-// the dumps/ capture set , docs/protocol-capture.md §0.2/§0.3. The protocol
-// is WRITE-ONLY so far: the app cannot read the pedal's current values, so
-// this model tracks "what the app last set" and persists it locally.
+// the dumps/ capture set , docs/protocol-capture.md §0.2/§0.3. The pedal's
+// footswitch tables CAN be read (the three 0x100e records of the connect-time
+// state dump, see footswitchTables.ts); this model is the older local copy of
+// "what the app last set", which the looper takeover still restores from.
 //
 // Pure module: id tables, model shape, localStorage envelope. Sending lives
-// in useMidiSend. The settings drawer UI was removed (write-only protocol,
-// no read-back to show); the model persists for the looper FS takeover,
-// which rewrites TAP targets and must restore the last-written values.
+// in useMidiSend. The model persists for the looper FS takeover, which
+// rewrites TAP targets and must restore the last-written values.
 
 /** FS action ids, verbatim from the fs-1-tap-all-changes capture sweep. */
 export const FS_ACTION = {

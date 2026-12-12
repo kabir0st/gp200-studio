@@ -37,6 +37,8 @@ import { BoardTopBar } from './BoardTopBar';
 import { DeckDrawer } from './DeckDrawer';
 import { FxScenarioPicker } from '@/components/FxScenarioPicker';
 import type { DeviceModelId } from '@/core/deviceModel';
+import { FootswitchTablesPanel } from '@/components/FootswitchTablesPanel';
+import type { FsEdit, FsModeIndex, FsTables, FsWriteResult } from '@/core/footswitchTables';
 import { PatchDetailsPanel } from '@/components/PatchDetailsPanel';
 import { Dialog } from '@/components/ui/Dialog';
 import { Tabs } from '@/components/ui/Tabs';
@@ -44,12 +46,13 @@ import { useCoarsePointer, useSingleRowBoard } from '@/hooks/useMediaQuery';
 import { prefersReducedMotion } from '@/lib/motion';
 import './board.css';
 
-type PatchSettingsTab = 'details' | 'exp' | 'ctrl' | 'bulk';
+type PatchSettingsTab = 'details' | 'exp' | 'ctrl' | 'fsmap' | 'bulk';
 
 const PATCH_SETTINGS_TABS = [
   { id: 'details', label: 'Details' },
   { id: 'exp', label: 'Expression' },
   { id: 'ctrl', label: 'Footswitches' },
+  { id: 'fsmap', label: 'Footswitch actions' },
   { id: 'bulk', label: 'Bulk Apply' },
 ];
 
@@ -102,6 +105,12 @@ export interface PedalBoardProps {
   onCtrlBlockToggle: (ctrlIndex: number, blockIndex: number, on: boolean) => void;
   onCtrlClear: (ctrlIndex: number) => void;
   onOpenPatchManager: () => void;
+  /** Whole-pedal footswitch tables (Patch/Stomp/User), read and written on demand. */
+  onReadFootswitchTables: () => Promise<FsTables>;
+  onWriteFootswitchChanges: (
+    edits: FsEdit[],
+    activeMode?: FsModeIndex | null,
+  ) => Promise<FsWriteResult>;
   onActivateSlot: (slot: number) => void;
   onOpenGuide: () => void;
   /** Engagement analytics: a drawer (desktop) or tab/sheet (phone) was opened.
@@ -196,6 +205,8 @@ export function PedalBoard({
   onCtrlBlockToggle,
   onCtrlClear,
   onOpenPatchManager,
+  onReadFootswitchTables,
+  onWriteFootswitchChanges,
   onActivateSlot,
   onOpenGuide,
   onPanelOpen,
@@ -257,7 +268,7 @@ export function PedalBoard({
   const [chromeOpen, setChromeOpen] = useState(false);
 
   function selectPatchTab(id: string) {
-    if (id === 'exp' || id === 'ctrl' || id === 'bulk') {
+    if (id === 'details' || id === 'exp' || id === 'ctrl' || id === 'fsmap' || id === 'bulk') {
       setPatchTab(id);
     }
   }
@@ -534,6 +545,13 @@ export function PedalBoard({
               onCtrlClear={onCtrlClear}
               deviceModel={deviceModel}
               onDeviceModelChange={onDeviceModelChange}
+            />
+          )}
+          {patchTab === 'fsmap' && (
+            <FootswitchTablesPanel
+              connected={connected}
+              read={onReadFootswitchTables}
+              write={onWriteFootswitchChanges}
             />
           )}
           {patchTab === 'bulk' && (

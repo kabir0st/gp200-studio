@@ -4,6 +4,7 @@ import { EditorBody } from './editor';
 import { PedalsBody } from './pedals';
 import { DeckBody } from './deck';
 import { DrawersBody } from './drawers';
+import { FootswitchActionsBody } from './footswitchActions';
 import { BulkBody } from './bulk';
 import { LooperBody } from './looper';
 import { DrumsBody } from './drums';
@@ -28,6 +29,7 @@ export const SECTION_BODIES: Readonly<Record<string, ComponentType>> = {
   'changing-effects': PedalsBody,
   'control-deck': DeckBody,
   'patch-settings': DrawersBody,
+  'footswitch-actions': FootswitchActionsBody,
   'bulk-apply': BulkBody,
   'loop-station': LooperBody,
   'drum-machine': DrumsBody,
