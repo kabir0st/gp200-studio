@@ -208,6 +208,27 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     ],
   },
   {
+    id: 'setlists',
+    slug: 'set-lists',
+    navLabel: 'Set lists',
+    title: 'Set lists, favourites and filters',
+    metaTitle: 'GP-200 Set Lists, Stage View & Filters — GP200 Studio',
+    metaDescription:
+      'Build ordered set lists of GP-200 patches for a gig, jump and step through them, use the full-screen stage view, star favourites and filter all 256 patches.',
+    blurb: 'Ordered lists of patches for gigs, a big stage view, favourites, and live filters for the patch list.',
+    lastmod: '2026-12-12',
+    faq: [
+      {
+        q: 'Can I make a set list for a gig with my GP-200 patches?',
+        a: 'Yes. In the patch manager, open the SET LISTS tab, make a list, and add patches to it from the PATCHES tab. JUMP, PREV and NEXT then switch the pedal to each patch in order, and STAGE gives you a big full-screen view for playing live.',
+      },
+      {
+        q: 'Where are my set lists saved?',
+        a: 'Only in this browser, on this computer. They are never written to the pedal and never sent anywhere. Clearing site data, or opening the app in another browser or on another computer, loses them, so use EXPORT to keep a copy and IMPORT to bring it back.',
+      },
+    ],
+  },
+  {
     id: 'irloader',
     slug: 'load-ir-from-wav',
     navLabel: 'Load IR from WAV',
