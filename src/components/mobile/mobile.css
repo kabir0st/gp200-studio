@@ -403,6 +403,18 @@
   opacity: 0.8;
 }
 
+.mobile-view .m-find {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--chrome-border);
+  background: transparent;
+  color: var(--chrome-text);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
 .mobile-view .m-params {
   display: flex;
   flex-direction: column;

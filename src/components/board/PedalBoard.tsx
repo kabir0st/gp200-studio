@@ -78,6 +78,8 @@ export interface PedalBoardProps {
   currentSlot: number | null;
   connected: boolean;
   onLoadRequest: () => void;
+  /** open the patch list filtered to the patches that use this block's model */
+  onFindPatches?: (block: number, model: string) => void;
   onSaveToActiveSlot?: () => void;
   /* deck: metadata, live settings, drawers */
   onPatchNameChange: (name: string) => void;
@@ -191,6 +193,7 @@ export function PedalBoard({
   currentSlot,
   connected,
   onLoadRequest,
+  onFindPatches,
   onSaveToActiveSlot,
   onPatchNameChange,
   onAuthorChange,
@@ -393,6 +396,7 @@ export function PedalBoard({
           isPinned={pinnedSlot === slot.slotIndex}
           showMoveButtons={touch}
           chainLength={preset.effects.length}
+          onFindPatches={onFindPatches}
         />
       </div>
     );

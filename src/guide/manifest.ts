@@ -267,6 +267,27 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     ],
   },
   {
+    id: 'loudness',
+    slug: 'match-loudness',
+    navLabel: 'Match loudness',
+    title: 'Match loudness between patches',
+    metaTitle: 'Match Loudness Between GP-200 Patches — GP200 Studio',
+    metaDescription:
+      'Make GP-200 patches equally loud: play the same thing on each patch, measure it from the USB audio in LUFS, and set the patch volumes, with a backup first.',
+    blurb: 'Play each patch, measure how loud it is from the USB audio, and set the patch volumes so they match.',
+    lastmod: '2026-12-12',
+    faq: [
+      {
+        q: 'Can I make all my GP-200 patches the same loudness?',
+        a: 'Yes. In the patch manager, select the patches and press MATCH LOUDNESS. Play the same thing on each patch while the app listens to the pedal\u2019s USB audio, check the plan, and press APPLY. Only the patch volume is changed, and a backup ZIP is saved first.',
+      },
+      {
+        q: 'Why do I have to play my guitar instead of using a test sound?',
+        a: 'A browser cannot play a sound into the pedal\u2019s re-amp inputs, so the app cannot send a test signal through a patch. It measures what you play, recorded from the pedal\u2019s USB audio return, so play the same thing on every patch.',
+      },
+    ],
+  },
+  {
     id: 'connect',
     slug: 'connect-gp-200',
     navLabel: 'Connecting your GP-200',

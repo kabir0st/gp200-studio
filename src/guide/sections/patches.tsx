@@ -57,7 +57,7 @@ export function PatchesBody() {
       <p>
         The patch manager also has a <strong>SET LISTS</strong> tab, a star on
         every patch for favourites, and live filters above the list. They are
-        explained on the <A href="/guide/set-lists">Set lists</A> page.
+        explained on the <A href="/guide/set-lists">Set lists</A> page. The search box also finds patches by the amp or effect they use, and every pedal on the board has a button that shows all patches with the same model.
       </p>
 
       <H2>User IRs</H2>
@@ -70,6 +70,14 @@ export function PatchesBody() {
         slots; the{' '}
         <A href="/guide/load-ir-from-wav">Load IR from WAV</A> page explains it
         step by step.
+      </p>
+
+      <H2>Match loudness</H2>
+      <p>
+        <strong>MATCH LOUDNESS</strong> sets the volumes of the selected patches
+        so they sound about equally loud. The{' '}
+        <A href="/guide/match-loudness">Match loudness</A> page explains it step
+        by step.
       </p>
 
       <H2>Copy, paste and swap</H2>

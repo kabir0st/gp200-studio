@@ -68,6 +68,7 @@ export default function MobileShell({
   currentSlot,
   connected,
   onLoadRequest,
+  onFindPatches,
   onSaveToActiveSlot,
   onPatchNameChange,
   onAuthorChange,
@@ -217,6 +218,7 @@ export default function MobileShell({
             onBack={() => setEditingIndex(null)}
             onToggle={() => onToggle(editingSlot.slotIndex, editingSlot.enabled)}
             onChangeEffect={(effectId) => onChangeEffect(editingSlot.slotIndex, effectId)}
+            onFindPatches={onFindPatches}
             onParamChange={(paramIdx, value) =>
               onParamChange(editingSlot.slotIndex, editingSlot.effectId, paramIdx, value)
             }

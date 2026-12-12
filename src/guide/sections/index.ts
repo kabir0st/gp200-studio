@@ -13,6 +13,7 @@ import { GlobalEqBody } from './globalEq';
 import { PatchesBody } from './patches';
 import { SetListsBody } from './setLists';
 import { IrLoaderBody } from './irLoader';
+import { LoudnessBody } from './loudness';
 import { ConnectBody } from './connect';
 import { FilesBody } from './files';
 import { RequirementsBody } from './requirements';
@@ -41,6 +42,7 @@ export const SECTION_BODIES: Readonly<Record<string, ComponentType>> = {
   'managing-patches': PatchesBody,
   'set-lists': SetListsBody,
   'load-ir-from-wav': IrLoaderBody,
+  'match-loudness': LoudnessBody,
   'connect-gp-200': ConnectBody,
   'prst-files': FilesBody,
   requirements: RequirementsBody,

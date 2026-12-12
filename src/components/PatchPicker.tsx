@@ -2,8 +2,12 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom';
 import { SysExCodec } from '@/core/SysExCodec';
 import { useRowDrag } from '@/hooks/useRowDrag';
-import { activeFilterCount, EMPTY_FILTER, matchesFilters, unreadGearCount } from '@/core/patchFilter';
-import type { FilterData, FilterSpec } from '@/core/patchFilter';
+import {
+  activeFilterCount, EMPTY_FILTER, gearHit, matchesFilters, textMatches, unreadGearCount,
+} from '@/core/patchFilter';
+import type { FilterData, FilterSpec, GearHit } from '@/core/patchFilter';
+import { SLOT_MODULES } from '@/core/effectNames';
+import { basedOnOf, usePedalManifest } from '@/components/board/pedalManifest';
 import type { PatchGear } from '@/core/patchGear';
 import { PatchFilterBar } from './PatchFilterBar';
 
@@ -44,6 +48,8 @@ export interface PatchPickerProps {
   reorder?: PatchPickerReorder;
   /** Stars and the favourite / set list / gear filters. Without it the list only searches. */
   filters?: PatchPickerFilters;
+  /** Show only patches using this model (the board's "find patches" button). A new object applies again. */
+  incomingGear?: { block: number; model: string; nonce: number } | null;
 }
 
 interface PatchRow {
@@ -92,9 +98,13 @@ function buildBankCategories(rows: PatchRow[]): BankCategory[] {
 const NO_SLOTS: ReadonlySet<number> = new Set();
 
 /** What matchesFilters looks things up in; with no `filters` prop nothing but the text applies. */
-function filterDataOf(filters: PatchPickerFilters | undefined): FilterData {
-  if (!filters) return { favourites: NO_SLOTS, setListSlots: () => NO_SLOTS, gear: [] };
+function filterDataOf(
+  filters: PatchPickerFilters | undefined,
+  basedOn: (effectId: number) => string,
+): FilterData {
+  if (!filters) return { favourites: NO_SLOTS, setListSlots: () => NO_SLOTS, gear: [], basedOnOf: basedOn };
   return {
+    basedOnOf: basedOn,
     favourites: filters.favourites,
     setListSlots: (which) => {
       if (which !== 'any') return filters.lists.find((l) => l.id === which)?.slots ?? NO_SLOTS;
@@ -120,6 +130,13 @@ function bankLabel(bank: number): string {
   return `BANK ${String(bank).padStart(2, '0')}`;
 }
 
+/** "AMP · JCM800", plus what it is based on when that adds something. */
+function gearTag(hit: GearHit): string {
+  const parts = [SLOT_MODULES[hit.block] ?? '?', hit.name];
+  if (hit.basedOn && hit.basedOn !== hit.name) parts.push(hit.basedOn);
+  return parts.join(' · ');
+}
+
 function slotName(name: string | null, namesLoadProgress: number): string {
   if (name !== null) return name;
   if (namesLoadProgress < TOTAL_SLOTS) return '…';
@@ -141,6 +158,7 @@ export function PatchPicker({
   onActivate,
   reorder,
   filters,
+  incomingGear,
 }: PatchPickerProps) {
   const rows = useMemo(() => buildRows(presetNames), [presetNames]);
   const categories = useMemo(() => buildBankCategories(rows), [rows]);
@@ -152,6 +170,7 @@ export function PatchPicker({
   const [bank, setBank] = useState(ALL);
   const [query, setQuery] = useState('');
   const [spec, setSpec] = useState<FilterSpec>(EMPTY_FILTER);
+  const artIndex = usePedalManifest();
   const listRef = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<HTMLButtonElement>(null);
   const latestSelected = useRef(selected);
@@ -168,6 +187,14 @@ export function PatchPicker({
     onDrop: (slot, insertBefore) => reorder?.onMove(slot, insertBefore),
   });
 
+  // "Find patches that use this model": start from a clean filter with that one clause
+  useEffect(() => {
+    if (!incomingGear) return;
+    setSpec({ ...EMPTY_FILTER, gear: [{ block: incomingGear.block, model: incomingGear.model }] });
+    setQuery('');
+    setBank(ALL);
+  }, [incomingGear]);
+
   // bring the selected (or current) slot into view when the list first renders
   useEffect(() => {
     const node = selectedRef.current;
@@ -177,13 +204,24 @@ export function PatchPicker({
   }, []);
 
   const normalizedQuery = query.trim().toLowerCase();
-  const filterData = filterDataOf(filters);
+  const filterData = filterDataOf(filters, (effectId) => basedOnOf(artIndex, effectId));
   const active = filters ? { ...spec, query: normalizedQuery } : { ...EMPTY_FILTER, query: normalizedQuery };
   const filtered = rows.filter((row) => matchesFilters(row.slot, row.label, row.name, active, filterData));
   const visibleRows = filtered.filter((row) => {
     return bank === ALL || row.bank === bank || normalizedQuery !== '';
   });
-  const groups = groupRows(visibleRows);
+  // rows found only through their gear go in their own group after the name matches
+  const gearHits = new Map<number, GearHit>();
+  if (normalizedQuery !== '') {
+    for (const row of visibleRows) {
+      if (textMatches(normalizedQuery, row.name, row.label)) continue;
+      const hit = gearHit(filterData.gear[row.slot], normalizedQuery, active.includeOff, filterData.basedOnOf);
+      if (hit) gearHits.set(row.slot, hit);
+    }
+  }
+  const nameRows = visibleRows.filter((row) => !gearHits.has(row.slot));
+  const gearRows = visibleRows.filter((row) => gearHits.has(row.slot));
+  const groups = groupRows(nameRows);
 
   function railClass(target: number): string {
     const classes = ['pp-cat'];
@@ -243,13 +281,79 @@ export function PatchPicker({
       : (rows[drag.slot].name ?? SysExCodec.slotToLabel(drag.slot));
   }
 
+  function renderRow(row: PatchRow, hit?: GearHit) {
+    const isAnchor = row.slot === selected;
+    const isSelected = isAnchor || (multiSelected?.has(row.slot) ?? false);
+    const isCurrent = row.slot === currentSlot;
+    const rowClasses = ['pp-row'];
+    if (isSelected) rowClasses.push('selected');
+    if (isCurrent) rowClasses.push('current');
+    const isMoved = reorder?.moved.has(row.slot) ?? false;
+    if (isMoved) rowClasses.push('moved');
+    if (dragged?.has(row.slot)) rowClasses.push('dragging');
+    if (dropRow?.slot === row.slot) {
+      rowClasses.push(dropRow.after ? 'drop-after' : 'drop-before');
+    }
+    const starred = filters?.favourites.has(row.slot) ?? false;
+    return (
+      <div key={row.slot} className={filters ? 'pp-line has-star' : 'pp-line'}>
+      <button
+        type="button"
+        ref={(node) => {
+          if (isAnchor || (selected === null && isCurrent)) {
+            selectedRef.current = node;
+          }
+        }}
+        className={rowClasses.join(' ')}
+        data-slot={row.slot}
+        aria-current={isAnchor}
+        aria-selected={isSelected}
+        onPointerDown={reorder ? (event) => startDrag(event, row.slot) : undefined}
+        onClick={(event) => {
+          if (consumeClick()) return;
+          onSelect(row.slot, {
+            shift: event.shiftKey,
+            toggle: event.ctrlKey || event.metaKey,
+          });
+        }}
+        onDoubleClick={() => handleActivate(row.slot)}
+      >
+        {reorder && <span className="pp-grip" aria-hidden="true">⠿</span>}
+        <span className="pp-badge">{row.label}</span>
+        {hit ? (
+          <span className="pp-text">
+            <span className="pp-name">{slotName(row.name, namesLoadProgress)}</span>
+            <span className="pp-gear-tag">{gearTag(hit)}</span>
+          </span>
+        ) : (
+          <span className="pp-name">{slotName(row.name, namesLoadProgress)}</span>
+        )}
+        {isMoved && <span className="pp-moved" title="Not in this place on the pedal yet">moved</span>}
+        {isCurrent && <span className="pp-now">NOW</span>}
+      </button>
+      {filters && (
+        <button
+          type="button"
+          className={starred ? 'pp-star on' : 'pp-star'}
+          aria-label={starred ? 'Remove favourite' : 'Favourite'}
+          title={`${starred ? 'Remove favourite' : 'Favourite'}: ${row.label} ${row.name ?? ''}`.trim()}
+          disabled={filters.starsDisabled}
+          onClick={() => filters.onToggleFavourite(row.slot)}
+        >
+          <span aria-hidden="true">{starred ? '★' : '☆'}</span>
+        </button>
+      )}
+      </div>
+    );
+  }
+
   return (
     <div className="patch-picker">
       <header className="pp-head">
         <input
           className="pp-search"
           type="search"
-          placeholder="Search patches or slot (e.g. 63B)…"
+          placeholder="Search patches, slot (63B) or gear (JCM800)…"
           value={query}
           aria-label="Search patches"
           onChange={(event) => setQuery(event.target.value)}
@@ -289,7 +393,7 @@ export function PatchPicker({
         </nav>
 
         <div className="pp-list" ref={listRef} onKeyDown={handleListKeyDown}>
-          {groups.length === 0 && (
+          {groups.length === 0 && gearRows.length === 0 && (
             <p className="pp-empty">
               {filters && activeFilterCount(spec) > 0
                 ? 'No patches match these filters.'
@@ -299,66 +403,15 @@ export function PatchPicker({
           {groups.map((group) => (
             <section key={group.bank} className="pp-group">
               <h3 className="pp-group-head">{bankLabel(group.bank)}</h3>
-              {group.rows.map((row) => {
-                const isAnchor = row.slot === selected;
-                const isSelected = isAnchor || (multiSelected?.has(row.slot) ?? false);
-                const isCurrent = row.slot === currentSlot;
-                const rowClasses = ['pp-row'];
-                if (isSelected) rowClasses.push('selected');
-                if (isCurrent) rowClasses.push('current');
-                const isMoved = reorder?.moved.has(row.slot) ?? false;
-                if (isMoved) rowClasses.push('moved');
-                if (dragged?.has(row.slot)) rowClasses.push('dragging');
-                if (dropRow?.slot === row.slot) {
-                  rowClasses.push(dropRow.after ? 'drop-after' : 'drop-before');
-                }
-                const starred = filters?.favourites.has(row.slot) ?? false;
-                return (
-                  <div key={row.slot} className={filters ? 'pp-line has-star' : 'pp-line'}>
-                  <button
-                    type="button"
-                    ref={(node) => {
-                      if (isAnchor || (selected === null && isCurrent)) {
-                        selectedRef.current = node;
-                      }
-                    }}
-                    className={rowClasses.join(' ')}
-                    data-slot={row.slot}
-                    aria-current={isAnchor}
-                    aria-selected={isSelected}
-                    onPointerDown={reorder ? (event) => startDrag(event, row.slot) : undefined}
-                    onClick={(event) => {
-                      if (consumeClick()) return;
-                      onSelect(row.slot, {
-                        shift: event.shiftKey,
-                        toggle: event.ctrlKey || event.metaKey,
-                      });
-                    }}
-                    onDoubleClick={() => handleActivate(row.slot)}
-                  >
-                    {reorder && <span className="pp-grip" aria-hidden="true">⠿</span>}
-                    <span className="pp-badge">{row.label}</span>
-                    <span className="pp-name">{slotName(row.name, namesLoadProgress)}</span>
-                    {isMoved && <span className="pp-moved" title="Not in this place on the pedal yet">moved</span>}
-                    {isCurrent && <span className="pp-now">NOW</span>}
-                  </button>
-                  {filters && (
-                    <button
-                      type="button"
-                      className={starred ? 'pp-star on' : 'pp-star'}
-                      aria-label={starred ? 'Remove favourite' : 'Favourite'}
-                      title={`${starred ? 'Remove favourite' : 'Favourite'}: ${row.label} ${row.name ?? ''}`.trim()}
-                      disabled={filters.starsDisabled}
-                      onClick={() => filters.onToggleFavourite(row.slot)}
-                    >
-                      <span aria-hidden="true">{starred ? '★' : '☆'}</span>
-                    </button>
-                  )}
-                  </div>
-                );
-              })}
+              {group.rows.map((row) => renderRow(row))}
             </section>
           ))}
+          {gearRows.length > 0 && (
+            <section className="pp-group">
+              <h3 className="pp-group-head">USES “{query.trim()}”</h3>
+              {gearRows.map((row) => renderRow(row, gearHits.get(row.slot)))}
+            </section>
+          )}
         </div>
       </div>
       {drag && dragged && createPortal(
