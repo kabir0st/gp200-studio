@@ -1,6 +1,13 @@
 import type { GP200Preset } from './types';
 import { GP200PresetSchema } from './types';
 import { CONTROL_RECORDS_DUMP_OFFSET, parseControlRecords } from './controlRecords';
+import { PRSTEncoder } from './PRSTEncoder';
+
+/** A stored slot as the pedal sends it: 8 bytes naming the slot, then the
+ *  `.prst` content from 0x30 up to the footer. */
+const DUMP_LENGTH = 1176;
+const DUMP_PREAMBLE_LENGTH = 8;
+const FILE_CONTENT_START = 0x30;
 
 /**
  * Typed view of the 0x4E state dump (846 decoded bytes on fw 1.8.0). The dump
@@ -254,7 +261,7 @@ export const SysExCodec = {
     // garbage, so attaching is safe even before hardware confirmation.
     const controls = parseControlRecords(decoded, CONTROL_RECORDS_DUMP_OFFSET);
 
-    return GP200PresetSchema.parse({
+    const preset = GP200PresetSchema.parse({
       version: '1', patchName, author: author || undefined, effects,
       fxLoopSend, fxLoopReturn, fxLoopMode,
       patchVolume, patchPan, patchStyle, patchTempo, checksum: 0,
@@ -262,6 +269,15 @@ export const SysExCodec = {
       expAssignments: controls?.exp,
       ctrlAssignments: controls?.ctrl,
     });
+    // Keep the bytes too when the whole patch is here. Quick Access knobs and
+    // send/return levels aren't modeled, and without these a copied, swapped or
+    // exported patch would come out with the defaults instead.
+    if (controls && decoded.length >= DUMP_LENGTH) {
+      const file = new Uint8Array(new PRSTEncoder().encode(preset));
+      file.set(decoded.subarray(DUMP_PREAMBLE_LENGTH, DUMP_LENGTH), FILE_CONTENT_START);
+      preset.rawSource = file;
+    }
+    return preset;
   },
 
   parseReadChunks(chunks: Uint8Array[]): GP200Preset {
@@ -270,58 +286,44 @@ export const SysExCodec = {
   },
 
   /**
-   * Assemble the flash-upload image for a preset from its encoded `.prst`
-   * file bytes (PRSTEncoder output or a raw imported file).
+   * Assemble the message that writes a whole patch into `slot`, from its encoded
+   * `.prst` bytes (PRSTEncoder output or a raw imported file).
    *
-   * Ground truth: dumps/patch-upload.pcapng (official editor pushing a patch
-   * to slot 9/"3B", 2026-07-18). The image is NOT the whole file:
-   *   [0:16]  two fixed TLV records `00 00 04 00 01 00 FF 00` +
-   *           `01 00 04 00 FF 00 FF 00` (a write preamble the file lacks)
-   *   [16:]   the file content from 0x30 (the `02 00 58 00` metadata TLV)
-   *           up to but excluding the trailing 8 bytes (the `C0 04 ...`
-   *           footer + BE16 checksum) , verified byte-for-byte against the
-   *           capture, whose image tail equals the file's last CTRL record.
-   *   [20]    the in-file slot-mirror byte is blanked to 0xFF: the capture
-   *           shows the editor sends FF here even when writing to slot 9;
-   *           the target slot lives in each chunk's SysEx header instead.
-   * A 1224-byte user file therefore yields a 1184-byte image.
+   *   [0:16]  two TLV records the file lacks: `{0x0000: 1, slot}` (a stored
+   *           slot, not the edit buffer) and `{0x0001: slot, 0}`
+   *   [16:]   the file from 0x30 up to its 8-byte footer and checksum
+   *   [20], [112]  the file's own two copies of the slot, blanked to 0xFF
+   *
+   * A 1224-byte file yields a 1184-byte image. Layout from a capture of the
+   * official editor (dumps/patch-upload.pcapng). That the slot goes in the two
+   * records was established on hardware by donpark2000 (GP-200-Patch-Manager).
    */
-  buildUploadImage(fileBytes: Uint8Array): Uint8Array {
+  buildUploadImage(fileBytes: Uint8Array, slot: number): Uint8Array {
     const FOOTER_LEN = 8; // C0 04 00 00 00 00 + 2-byte checksum
-    const CONTENT_START = 0x30;
-    const content = fileBytes.subarray(CONTENT_START, fileBytes.length - FOOTER_LEN);
+    const content = fileBytes.subarray(FILE_CONTENT_START, fileBytes.length - FOOTER_LEN);
     const image = new Uint8Array(16 + content.length);
     image.set([
-      0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 0xFF, 0x00,
-      0x01, 0x00, 0x04, 0x00, 0xFF, 0x00, 0xFF, 0x00,
+      0x00, 0x00, 0x04, 0x00, 0x01, 0x00, slot, 0x00,
+      0x01, 0x00, 0x04, 0x00, slot, 0x00, 0x00, 0x00,
     ]);
     image.set(content, 16);
-    image[20] = 0xFF; // blank the slot-mirror byte (file 0x34), per capture
+    image[20] = 0xFF;  // file 0x34
+    image[112] = 0xFF; // file 0x90
     return image;
   },
 
   /**
-   * Frame an upload image as 0x12/0x20 flash-write chunks for `slot`.
-   * Per the same capture: 183 raw bytes per chunk (366 nibbles), target slot
-   * at byte[10], and the RAW-image offset 7-bit-split at [11] (low) / [12]
-   * (high) , offset = b12*128 + b11. A 1184-byte image yields 7 chunks
-   * (6×380B + 1×186B frames). The device commits to flash directly; no
-   * save-commit follows (hardware-verified: survives power-cycle).
+   * Split an upload image into wire frames of 183 bytes, as the official editor
+   * does: 7 for a 1184-byte image. The pedal writes to flash directly. A save
+   * must not follow: it would overwrite the slot with the edit buffer.
    */
-  buildUploadChunks(image: Uint8Array, slot: number): Uint8Array[] {
+  buildUploadChunks(image: Uint8Array): Uint8Array[] {
     const CHUNK_RAW = 183;
     const chunks: Uint8Array[] = [];
     for (let off = 0; off < image.length; off += CHUNK_RAW) {
-      const raw = image.subarray(off, Math.min(off + CHUNK_RAW, image.length));
-      const nibble = this.nibbleEncode(raw);
-      const msg = new Uint8Array(13 + nibble.length + 1);
-      msg.set([0xF0, 0x21, 0x25, 0x7E, 0x47, 0x50, 0x2D, 0x32, 0x12, 0x20]);
-      msg[10] = slot & 0x7F;
-      msg[11] = off & 0x7F;
-      msg[12] = (off >> 7) & 0x7F;
-      msg.set(nibble, 13);
-      msg[msg.length - 1] = 0xF7;
-      chunks.push(msg);
+      chunks.push(this.buildFrame(
+        0x12, image.subarray(off, off + CHUNK_RAW), off, image.length,
+      ));
     }
     return chunks;
   },
@@ -735,20 +737,24 @@ export const SysExCodec = {
   /**
    * Generic wire framer, exe-confirmed (editor FSM `FUN_005ae6d0`,
    * dumps/re-output/ir-handlers.txt): F0, 7-byte header, CMD, then the
-   * decoded payload length and chunk offset as 7-bit splits, then the
-   * payload as nibbles (high first), F7. What the protocol notes long
+   * decoded message length and chunk offset as 7-bit splits, then the
+   * payload as nibbles (high first), F7. The length is always the whole
+   * message's: pass `totalLength` when sending it in several chunks, or the
+   * pedal waits for bytes that never come and ignores the lot. What the protocol notes long
    * called the "sub-opcode" (wire[9]) is decodedLen & 0x7F , message
    * semantics live in the payload's leading TLV record id instead
    * (docs/protocol-capture.md §4). Reproduces every existing hand-built
    * frame byte-for-byte for payloads under 128 bytes.
    */
-  buildFrame(cmd: number, decoded: Uint8Array, chunkOffset = 0): Uint8Array {
+  buildFrame(
+    cmd: number, decoded: Uint8Array, chunkOffset = 0, totalLength = decoded.length,
+  ): Uint8Array {
     const nibbles = this.nibbleEncode(decoded);
     const msg = new Uint8Array(14 + nibbles.length);
     msg.set([
       0xF0, 0x21, 0x25, 0x7E, 0x47, 0x50, 0x2D, 0x32,
       cmd & 0xFF,
-      decoded.length & 0x7F, (decoded.length >> 7) & 0x7F,
+      totalLength & 0x7F, (totalLength >> 7) & 0x7F,
       chunkOffset & 0x7F, (chunkOffset >> 7) & 0x7F,
     ]);
     msg.set(nibbles, 13);

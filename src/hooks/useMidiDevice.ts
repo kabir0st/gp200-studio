@@ -10,6 +10,7 @@ import { hexOfBytes } from '@/core/looperTriggers';
 import type { GP200Preset } from '@/core/types';
 import type { CCCommand } from '@/core/ccControl';
 import { presetNameCacheKey, loadCachedNames, saveCachedNames } from '@/core/presetNameCache';
+import { patchDifferences } from '@/core/patchVerify';
 import type { BulkApplyOptions, BulkApplyProgress, BulkApplyResult } from '@/core/bulkApply';
 import { createPresetReadCollector } from '@/core/presetRead';
 import { track } from '@/core/analytics';
@@ -23,10 +24,14 @@ import {
 import { useMidiSend } from './useMidiSend';
 
 const READ_TIMEOUT_MS = 3000;
-/** Per attempt, when reading a slot only for its name. Replies take ~20 ms. */
-const NAME_READ_TIMEOUT_MS = 500;
+/** Per attempt, for reads that happen many times over. Replies take ~20 ms. */
+const SLOT_READ_TIMEOUT_MS = 500;
 /** Pause between back-to-back reads, as the official editor leaves. */
 const READ_GAP_MS = 20;
+/** Writes to try before telling the user the pedal won't take a patch. */
+const PUSH_ATTEMPTS = 3;
+/** The upload's first record, which a read doesn't have. */
+const UPLOAD_RECORD_LENGTH = 8;
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -174,7 +179,9 @@ export interface UseMidiDeviceReturn {
   /** Clear cached names (except the already-pulled current bank) and re-enumerate. */
   refreshNames: () => Promise<void>;
   pullPreset: (slot: number) => Promise<GP200Preset>;
-  pushPreset: (preset: GP200Preset, slot: number) => Promise<void>;
+  /** Write a whole patch into a slot and switch the pedal to it. Resolves to the
+   *  patch as read back; rejects when the slot doesn't end up holding it. */
+  pushPreset: (preset: GP200Preset, slot: number) => Promise<GP200Preset>;
   writePresetToSlot: (preset: GP200Preset, slot: number) => Promise<void>;
   /** Store the pedal's edit buffer into a slot under a name, then read the name
    *  back. Rejects when the pedal didn't keep it. No-op while disconnected. */
@@ -781,18 +788,15 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     return SysExCodec.parseReadChunks(chunks);
   }, [onMidiMessage, pauseNameLoading]);
 
-  /** Read one slot's name off the pedal, or null if it won't answer. There is no
-   *  lighter request for this: the "name-only" variant this used to try first
-   *  declared twice the length it carried, so the pedal sat waiting for the
-   *  rest and every first attempt timed out. */
-  const requestSlotName = useCallback(async (slot: number): Promise<string | null> => {
+  /** Read a stored slot, with one retry, or null if it won't answer. Unlike
+   *  pullPreset, a failure here doesn't put the connection in its error state. */
+  const readSlot = useCallback(async (slot: number): Promise<Uint8Array[] | null> => {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!inputRef.current || !outputRef.current) return null;
       try {
-        const chunks = await readPresetChunks(
-          inputRef.current, outputRef.current, slot, NAME_READ_TIMEOUT_MS, onMidiMessage,
+        return await readPresetChunks(
+          inputRef.current, outputRef.current, slot, SLOT_READ_TIMEOUT_MS, onMidiMessage,
         );
-        return SysExCodec.parsePresetName(chunks[0]);
       } catch {
         // The flag outlives the scan it stopped, so it only counts during one.
         if (namesLoadRunningRef.current && namesLoadAbortRef.current) return null;
@@ -800,6 +804,15 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     }
     return null;
   }, [onMidiMessage]);
+
+  /** Read one slot's name off the pedal, or null if it won't answer. There is no
+   *  lighter request for this: the "name-only" variant this used to try first
+   *  declared twice the length it carried, so the pedal sat waiting for the
+   *  rest and every first attempt timed out. */
+  const requestSlotName = useCallback(async (slot: number): Promise<string | null> => {
+    const chunks = await readSlot(slot);
+    return chunks && SysExCodec.parsePresetName(chunks[0]);
+  }, [readSlot]);
 
   /** Mute what the pedal says back while we move it between slots. It echoes each
    *  hop as a slot change and re-reports every block's state; acted on, those
@@ -809,111 +822,66 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     suppressSlotEchoUntilRef.current = Date.now() + ms;
   }
 
-  const pushPreset = useCallback(async (preset: GP200Preset, slot: number): Promise<void> => {
+  const pushPreset = useCallback(async (preset: GP200Preset, slot: number): Promise<GP200Preset> => {
     await pauseNameLoading();
-    if (!outputRef.current) throw new Error('Not connected');
-    console.log(`[GP-200] push: slot=${slot} (${SysExCodec.slotToLabel(slot)}) name="${preset.patchName}"`);
-
-    // Flash upload, mirroring the official editor byte-for-byte
-    // (dumps/patch-upload.pcapng): encode to .prst bytes, derive the upload
-    // image, send it as 0x12/0x20 chunks addressed to the target slot. The
-    // device commits to flash directly , no save-commit follows (verified:
-    // the uploaded patch survives a power-cycle). Because the image carries
-    // the full file content, CTRL/EXP assignments travel with it.
+    const label = SysExCodec.slotToLabel(slot);
+    console.log(`[GP-200] push: slot=${slot} (${label}) name="${preset.patchName}"`);
     const fileBytes = new Uint8Array(new PRSTEncoder().encode(preset));
-    const image = SysExCodec.buildUploadImage(fileBytes);
-    const chunks = SysExCodec.buildUploadChunks(image, slot);
-    // The device echoes lone 0xF7 acks during the burst; mute FX-state
-    // handling so nothing downstream misreads upload traffic, and ignore the
-    // preset-change echoes our park/return hops produce below.
-    suppressFxFor(3000);
-    suppressSlotEchoUntilRef.current = Date.now() + 3000;
+    const image = SysExCodec.buildUploadImage(fileBytes, slot);
+    const chunks = SysExCodec.buildUploadChunks(image);
+    // The image past its first record is laid out like a read, so both sides of
+    // the comparison below come out of the same parser.
+    const written = SysExCodec.parsePresetFromDecoded(image.slice(UPLOAD_RECORD_LENGTH));
+    let problem = '';
 
-    // The capture (dumps/patch-upload.pcapng) only ever writes to a slot the
-    // device is NOT sitting on; the user re-selects it manually afterwards.
-    // Writing to the active slot looked like a no-op in hardware testing:
-    // the edit buffer keeps serving the pre-push patch and a preset-change
-    // to the current slot doesn't reload it. So park on the adjacent
-    // sub-slot first, write, then return , the return is a real slot change
-    // that loads the freshly written flash copy.
-    const wasActive = currentSlotRef.current === slot;
-    if (wasActive) {
-      const parkSlot = slot ^ 1; // same bank, adjacent sub-slot
-      console.log(`[GP-200] push: parking on slot=${parkSlot} while writing active slot`);
-      outputRef.current.send(SysExCodec.buildPresetChange(parkSlot));
-      await new Promise(r => setTimeout(r, 300));
-    }
+    // The sequence and its timings are donpark2000's, proven on hardware, as is
+    // the need to check: the pedal now and then drops a write without a word.
+    for (let attempt = 1; attempt <= PUSH_ATTEMPTS; attempt++) {
+      const output = outputRef.current;
+      if (!output) throw new Error('Not connected');
+      muteEchoes(5000);
 
-    for (let i = 0; i < chunks.length; i++) {
-      console.log(`[GP-200] push chunk ${i + 1}/${chunks.length}: ${chunks[i].length}B`);
-      outputRef.current.send(chunks[i]);
-      await new Promise(r => setTimeout(r, 20));
-    }
-
-    // Let the flash write settle, then switch the device to the slot so the
-    // pushed patch is live (the editor leaves this to the user; we select
-    // it). Hardware testing showed the device goes deaf for a while after
-    // the chunk burst , a preset-change 200ms later was silently dropped —
-    // so give it a generous window.
-    await new Promise(r => setTimeout(r, 800));
-
-    // Experiment toggle: the upload capture stops 30ms after the last chunk,
-    // so a deferred finalize frame from the official editor would be
-    // invisible in it. Hardware runs show the device answering reads but
-    // discarding the upload + refusing slot changes after the burst , the
-    // signature of staged data awaiting a commit. Opt in to sending the
-    // known save-commit opcode as that finalize via
-    // localStorage.setItem('gp200.pushCommit', '1'). CAUTION: if the device
-    // treats it as a plain edit-buffer save instead, the target slot gets
-    // overwritten with the currently active patch , use a scratch slot.
-    let commitRequested = false;
-    try {
-      commitRequested = window.localStorage.getItem('gp200.pushCommit') === '1';
-    } catch {
-      commitRequested = false;
-    }
-    if (commitRequested) {
-      console.log('[GP-200] push: sending save-commit finalize (experiment gp200.pushCommit)');
-      outputRef.current.send(SysExCodec.buildSaveCommit(preset.patchName, slot));
-      await new Promise(r => setTimeout(r, 400));
-    }
-    console.log(`[GP-200] push preset-change: slot=${slot}`);
-    outputRef.current.send(SysExCodec.buildPresetChange(slot));
-
-    // Update local state
-    presetNamesRef.current[slot] = preset.patchName;
-    setPresetNames([...presetNamesRef.current]);
-    persistNames();
-    setCurrentSlot(slot); currentSlotRef.current = slot;
-
-    // Read the slot back and compare, so a discarded write is loud in the
-    // console instead of silently reverting on the next pull.
-    await new Promise(r => setTimeout(r, 400));
-    try {
-      const readback = await pullPreset(slot);
-      const nameOk = readback.patchName === preset.patchName;
-      const masksOf = (candidate: GP200Preset) =>
-        candidate.ctrlAssignments?.map((assignment) => assignment.blockMask).join(',') ?? null;
-      const wantMasks = masksOf(preset);
-      const gotMasks = masksOf(readback);
-      const ctrlOk = wantMasks === null || wantMasks === gotMasks;
-      if (nameOk && ctrlOk) {
-        console.log('[GP-200] push verify: OK (readback matches pushed name + CTRL masks)');
-      } else {
-        console.warn(
-          `[GP-200] push verify: MISMATCH , name "${readback.patchName}" vs pushed ` +
-          `"${preset.patchName}", ctrlMasks [${gotMasks}] vs pushed [${wantMasks}]. ` +
-          'The device likely discarded the flash write.',
-        );
+      // Writing the active slot leaves the edit buffer serving the old patch,
+      // and selecting it again doesn't reload it. So step onto the neighbour
+      // first; coming back is then a real change that loads what was written.
+      if (currentSlotRef.current === slot) {
+        output.send(SysExCodec.buildPresetChange(slot ^ 1));
+        await wait(300);
       }
-    } catch (err) {
-      console.warn('[GP-200] push verify: readback failed', err);
-    }
+      for (const chunk of chunks) {
+        output.send(chunk);
+        await wait(40);
+      }
+      // The pedal goes deaf while it writes to flash: a preset change 200 ms
+      // after the last chunk was lost.
+      await wait(1000);
+      output.send(SysExCodec.buildPresetChange(slot));
+      setCurrentSlot(slot); currentSlotRef.current = slot;
+      await wait(300);
 
-    console.log('[GP-200] push complete');
-    // suppressFxFor is a plain per-render function, but unlike onMidiMessage
-    // nothing depends on pushPreset's identity, so listing it is harmless.
-  }, [pauseNameLoading, persistNames, suppressFxFor, pullPreset]);
+      // A read can glitch too, so look twice before writing again.
+      for (let look = 0; look < 2; look++) {
+        const reply = await readSlot(slot);
+        if (!reply) {
+          problem = "the pedal didn't answer";
+          continue;
+        }
+        const stored = SysExCodec.parseReadChunks(reply);
+        presetNamesRef.current[slot] = stored.patchName;
+        setPresetNames([...presetNamesRef.current]);
+        const differences = patchDifferences(written, stored);
+        if (differences.length === 0) {
+          persistNames();
+          return stored;
+        }
+        problem = `the pedal holds a different ${differences.join(', ')}`;
+      }
+      console.warn(`[GP-200] push: ${label} not confirmed on try ${attempt}: ${problem}`);
+    }
+    persistNames();
+    throw new Error(`${problem} after ${PUSH_ATTEMPTS} tries`);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [pauseNameLoading, persistNames, readSlot]);
 
   const saveToSlot = useCallback(async (presetName: string, slot?: number): Promise<void> => {
     if (!outputRef.current) return;

@@ -3,6 +3,11 @@ import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { SysExCodec } from '@/core/SysExCodec';
 import { buildDefaultTail } from '@/core/controlRecords';
+import { createDefaultPreset } from '@/core/defaultPreset';
+import { PRSTDecoder } from '@/core/PRSTDecoder';
+import { PRSTEncoder } from '@/core/PRSTEncoder';
+import type { GP200Preset } from '@/core/types';
+import { dumpOf } from '../support/fakePedal';
 
 /** Build a synthetic 1176-byte decoded preset buffer */
 function buildDecodedPreset(name: string, slot: number): Uint8Array {
@@ -254,36 +259,38 @@ describe.skipIf(!HAS_UPLOAD_FIXTURE)('SysExCodec: flash upload (buildUploadImage
     : new Uint8Array();
 
   it('derives a 1184-byte image: 16-byte preamble + file[0x30 .. len-8]', () => {
-    const image = SysExCodec.buildUploadImage(fileBytes);
+    const image = SysExCodec.buildUploadImage(fileBytes, 9);
     expect(image.length).toBe(1184);
     expect(Array.from(image.subarray(0, 16))).toEqual([
-      0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 0xff, 0x00,
-      0x01, 0x00, 0x04, 0x00, 0xff, 0x00, 0xff, 0x00,
+      0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 9, 0x00,
+      0x01, 0x00, 0x04, 0x00, 9, 0x00, 0x00, 0x00,
     ]);
     expect(Array.from(image.subarray(16, 20))).toEqual(
       Array.from(fileBytes.subarray(0x30, 0x34)),
     );
-    expect(Array.from(image.subarray(21))).toEqual(
-      Array.from(fileBytes.subarray(0x35, fileBytes.length - 8)),
-    );
+    const content = fileBytes.slice(0x30, fileBytes.length - 8);
+    content[0x34 - 0x30] = 0xff;
+    content[0x90 - 0x30] = 0xff;
+    expect(Array.from(image.subarray(16))).toEqual(Array.from(content));
   });
 
   it('blanks the in-file slot-mirror byte to 0xFF (capture: FF even for slot 9)', () => {
     expect(fileBytes[0x34]).toBe(0x1b); // fixture is 07-D = slot 27
-    const image = SysExCodec.buildUploadImage(fileBytes);
+    const image = SysExCodec.buildUploadImage(fileBytes, 9);
     expect(image[20]).toBe(0xff);
+    expect(image[112]).toBe(0xff); // and its copy, file 0x90
   });
 
   it('keeps the patch name at image offset 36 (capture-verified position)', () => {
-    const image = SysExCodec.buildUploadImage(fileBytes);
+    const image = SysExCodec.buildUploadImage(fileBytes, 9);
     let name = '';
     for (let i = 36; image[i] !== 0; i++) name += String.fromCharCode(image[i]);
     expect(name).toBe('Scotland Kiss');
   });
 
   it('frames the image as 7 chunks with 183-byte strides and 7-bit offsets', () => {
-    const image = SysExCodec.buildUploadImage(fileBytes);
-    const chunks = SysExCodec.buildUploadChunks(image, 9);
+    const image = SysExCodec.buildUploadImage(fileBytes, 9);
+    const chunks = SysExCodec.buildUploadChunks(image);
     expect(chunks).toHaveLength(7);
     expect(chunks.map((chunk) => chunk.length)).toEqual([380, 380, 380, 380, 380, 380, 186]);
     const offsets = chunks.map((chunk) => chunk[12] * 128 + chunk[11]);
@@ -292,7 +299,7 @@ describe.skipIf(!HAS_UPLOAD_FIXTURE)('SysExCodec: flash upload (buildUploadImage
       expect(Array.from(chunk.subarray(0, 10))).toEqual([
         0xF0, 0x21, 0x25, 0x7E, 0x47, 0x50, 0x2D, 0x32, 0x12, 0x20,
       ]);
-      expect(chunk[10]).toBe(9); // target slot
+      expect(chunk[10]).toBe(9); // with 0x20 above: 1184, the image's length
       expect(chunk[chunk.length - 1]).toBe(0xF7);
       const payload = Array.from(chunk.subarray(13, chunk.length - 1));
       expect(payload.every((nibble) => nibble < 0x10)).toBe(true);
@@ -300,14 +307,54 @@ describe.skipIf(!HAS_UPLOAD_FIXTURE)('SysExCodec: flash upload (buildUploadImage
   });
 
   it('round-trips: reassembled chunk nibbles decode back to the image', () => {
-    const image = SysExCodec.buildUploadImage(fileBytes);
-    const chunks = SysExCodec.buildUploadChunks(image, 0);
+    const image = SysExCodec.buildUploadImage(fileBytes, 9);
+    const chunks = SysExCodec.buildUploadChunks(image);
     const nibbles: number[] = [];
     for (const chunk of chunks) {
       for (let i = 13; i < chunk.length - 1; i++) nibbles.push(chunk[i]);
     }
     const decoded = SysExCodec.nibbleDecode(new Uint8Array(nibbles));
     expect(Array.from(decoded)).toEqual(Array.from(image));
+  });
+});
+
+describe('SysExCodec: whole-patch writes (#9)', () => {
+  const fileFor = (preset: GP200Preset) => new Uint8Array(new PRSTEncoder().encode(preset));
+
+  it.each([0, 9, 10, 127, 128, 200, 255])('addresses slot %i in the image, not in the frames', (slot) => {
+    const image = SysExCodec.buildUploadImage(fileFor(createDefaultPreset()), slot);
+    expect(Array.from(image.subarray(0, 16))).toEqual([
+      0x00, 0x00, 0x04, 0x00, 0x01, 0x00, slot, 0x00,
+      0x01, 0x00, 0x04, 0x00, slot, 0x00, 0x00, 0x00,
+    ]);
+    const chunks = SysExCodec.buildUploadChunks(image);
+    expect(chunks).toHaveLength(7);
+    for (const chunk of chunks) {
+      expect(chunk[8]).toBe(0x12);
+      expect(chunk[9] | (chunk[10] << 7)).toBe(1184); // the whole image, in every frame
+      expect(chunk.slice(1, -1).every((byte) => byte < 0x80)).toBe(true);
+    }
+    expect(chunks.map((chunk) => chunk[11] | (chunk[12] << 7)))
+      .toEqual([0, 183, 366, 549, 732, 915, 1098]);
+    const sent = chunks.flatMap((chunk) => [...SysExCodec.nibbleDecode(chunk.slice(13, -1))]);
+    expect(sent).toEqual(Array.from(image));
+  });
+
+  it('a patch read from the pedal keeps the parts we do not model', () => {
+    const dump = dumpOf({ ...createDefaultPreset(), patchName: 'Raw' }, 3);
+    dump[0x3E - 0x28] = 33; // FX-loop send level
+    dump[0x448 - 0x28 + 4] = 7; // first Quick Access knob
+    const preset = SysExCodec.parsePresetFromDecoded(dump);
+    const file = fileFor({ ...preset, patchName: 'Edited', slotIndex: 40 });
+    expect(file[0x3E]).toBe(33);
+    expect(file[0x448 + 4]).toBe(7);
+    expect(file[0x34]).toBe(40);
+    const back = new PRSTDecoder(file).decode();
+    expect(back.patchName).toBe('Edited');
+    expect(back.effects).toEqual(preset.effects);
+    let sum = 0;
+    for (let i = 0; i < 0x4C6; i++) sum += file[i];
+    expect((file[0x4C6] << 8) | file[0x4C7]).toBe(sum & 0xFFFF);
   });
 });
 

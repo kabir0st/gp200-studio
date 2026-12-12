@@ -15,6 +15,8 @@ import type { GP200Preset } from '@/core/types';
  *    (donpark2000/GP-200-Patch-Manager, verified on hardware).
  *  - A save whose u16 after the slot is zero is ignored (klynam, issue #9,
  *    verified on hardware against a capture of the official editor).
+ *  - While it writes an upload to flash it hears nothing (hardware notes in
+ *    useMidiDevice's pushPreset).
  *  - Selecting the slot the pedal is already on does not reload it, and
  *    writing the active slot leaves the edit buffer stale.
  */
@@ -62,6 +64,7 @@ export class FakePedal {
   readonly saves: { slot: number; name: string; accepted: boolean }[] = [];
   dropUploads: number;
 
+  private deafUntil = 0;
   private partial: { length: number; bytes: number[] } | null = null;
   private replying = false;
 
@@ -115,6 +118,7 @@ export class FakePedal {
   }
 
   private receive(frame: Uint8Array) {
+    if (Date.now() < this.deafUntil) return;
     const cmd = frame[8];
     const sub = frame[9];
     // Handshake requests, answered by shape rather than content.
@@ -193,6 +197,7 @@ export class FakePedal {
   }
 
   private upload(message: Uint8Array) {
+    this.deafUntil = Date.now() + 700;
     if (this.dropUploads > 0) {
       this.dropUploads -= 1;
       return;
@@ -206,6 +211,7 @@ export class FakePedal {
     const stored = dump.slice();
     stored.set([0x00, 0x00, 0x04, 0x00, 0x01, 0x00, slot, 0x00]);
     stored[12] = slot;
+    stored[104] = slot;
     this.slots[slot] = stored;
   }
 

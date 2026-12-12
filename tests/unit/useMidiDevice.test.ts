@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SysExCodec } from '@/core/SysExCodec';
+import { createDefaultPreset } from '@/core/defaultPreset';
 import { useMidiDevice } from '@/hooks/useMidiDevice';
 import { FakePedal, type FakePedalOptions } from '../support/fakePedal';
 
@@ -152,5 +153,68 @@ describe('useMidiDevice: saving (#9)', () => {
     expect(volumeOf(pedal, 4)).toBe(before);
     expect(pedal.nameOf(4)).toBe('Patch 4');
     expect(volumeOf(pedal, 5)).toBe(60);
+  });
+});
+
+describe('useMidiDevice: writing a whole patch (#9)', () => {
+  const patch = (name: string) => {
+    const preset = { ...createDefaultPreset(), patchName: name, patchVolume: 81, patchPan: -12 };
+    preset.effects = [...preset.effects].reverse();
+    return preset;
+  };
+
+  it.each([1, 9, 10, 130, 255])('stores it in slot %i and nowhere else', async (slot) => {
+    const { pedal, device } = await connectedTo();
+    const stored = await settle(() => device.current.pushPreset(patch('Pushed'), slot));
+    expect(stored.patchName).toBe('Pushed');
+    expect(pedal.stored(slot).patchVolume).toBe(81);
+    expect(pedal.stored(slot).effects[0].slotIndex).toBe(10);
+    expect(pedal.slots.filter((_, i) => pedal.nameOf(i) === 'Pushed')).toHaveLength(1);
+    expect(device.current.presetNames[slot]).toBe('Pushed');
+    expect(device.current.currentSlot).toBe(slot);
+    expect(pedal.saves).toEqual([]); // a save would put the old edit buffer back
+  });
+
+  it('loads what it wrote when the target is the active slot', async () => {
+    const { pedal, device } = await connectedTo();
+    await settle(() => device.current.pushPreset(patch('Pushed'), 0));
+    expect(pedal.current).toBe(0);
+    expect(SysExCodec.parsePresetFromDecoded(pedal.editBuffer).patchName).toBe('Pushed');
+  });
+
+  it('writes again when the pedal drops the first one', async () => {
+    const { pedal, device } = await connectedTo({ dropUploads: 1 });
+    await settle(() => device.current.pushPreset(patch('Pushed'), 20));
+    expect(pedal.nameOf(20)).toBe('Pushed');
+  });
+
+  it('fails, and leaves the list showing the truth, when the pedal never takes it', async () => {
+    const { pedal, device } = await connectedTo({ dropUploads: 99 });
+    await expect(settle(() => device.current.pushPreset(patch('Pushed'), 20)))
+      .rejects.toThrow(/different name.*after 3 tries/);
+    expect(pedal.nameOf(20)).toBe('Patch 20');
+    expect(device.current.presetNames[20]).toBe('Patch 20');
+    expect(device.current.status).toBe('connected');
+  });
+
+  it('fails when the slot cannot be read back', async () => {
+    const { pedal, device } = await connectedTo();
+    pedal.deadSlots.add(20);
+    await expect(settle(() => device.current.pushPreset(patch('Pushed'), 20)))
+      .rejects.toThrow(/didn't answer/);
+    expect(device.current.status).toBe('connected');
+  });
+
+  it('copies a patch to another slot without losing anything', async () => {
+    const { pedal, device } = await connectedTo();
+    pedal.slots[7][0x3E - 0x28] = 33; // send level, which the app doesn't model
+    const pulled = await settle(() => device.current.pullPreset(7));
+    await settle(() => device.current.pushPreset({ ...pulled, slotIndex: 160 }, 160));
+    const blank = (dump: Uint8Array) => {
+      const copy = dump.slice();
+      for (const slotByte of [6, 12, 104]) copy[slotByte] = 0;
+      return copy;
+    };
+    expect(blank(pedal.slots[160])).toEqual(blank(pedal.slots[7]));
   });
 });
