@@ -7,9 +7,10 @@
  * So the order is an option and the curve is an injected callback. The three curve
  * functions below are GUESSES for experiments, not the pedal's real transfer curve.
  *
- * Pure float64 DSP, no imports at runtime (node can run it as TypeScript).
+ * Pure float64 DSP (node can run it as TypeScript).
  */
 import type { BiquadCoeffs, SnapToneParams } from './container.ts';
+import { fftConvolve } from './dsp.ts';
 
 export type StageName = 'biquadA' | 'biquadB' | 'ir1' | 'curve' | 'ir2';
 export type CurveFn = (x: number, curve: readonly number[]) => number;
@@ -94,60 +95,9 @@ export function firDirect(h: ArrayLike<number>, x: ArrayLike<number>): Float64Ar
   return y;
 }
 
-function fftInPlace(re: Float64Array, im: Float64Array, inverse: boolean): void {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      const tr = re[i]; re[i] = re[j]; re[j] = tr;
-      const ti = im[i]; im[i] = im[j]; im[j] = ti;
-    }
-  }
-  for (let len = 2; len <= n; len <<= 1) {
-    const ang = ((inverse ? 2 : -2) * Math.PI) / len;
-    const half = len >> 1;
-    for (let i = 0; i < n; i += len) {
-      for (let k = 0; k < half; k++) {
-        const cr = Math.cos(ang * k), ci = Math.sin(ang * k);
-        const a = i + k, b = a + half;
-        const tr = re[b] * cr - im[b] * ci;
-        const ti = re[b] * ci + im[b] * cr;
-        re[b] = re[a] - tr; im[b] = im[a] - ti;
-        re[a] += tr; im[a] += ti;
-      }
-    }
-  }
-  if (inverse) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
-}
-
 /** Causal overlap-add FFT convolution, output truncated to the input length. Same result as firDirect. */
 export function firFft(h: ArrayLike<number>, x: ArrayLike<number>): Float64Array {
-  const y = new Float64Array(x.length);
-  if (h.length === 0 || x.length === 0) return y;
-  let size = 1;
-  while (size < 4 * h.length) size <<= 1;
-  const block = size - h.length + 1;
-  const hr = new Float64Array(size), hi = new Float64Array(size);
-  for (let i = 0; i < h.length; i++) hr[i] = h[i];
-  fftInPlace(hr, hi, false);
-  const xr = new Float64Array(size), xi = new Float64Array(size);
-  for (let start = 0; start < x.length; start += block) {
-    xr.fill(0); xi.fill(0);
-    const len = Math.min(block, x.length - start);
-    for (let i = 0; i < len; i++) xr[i] = x[start + i];
-    fftInPlace(xr, xi, false);
-    for (let i = 0; i < size; i++) {
-      const r = xr[i] * hr[i] - xi[i] * hi[i];
-      xi[i] = xr[i] * hi[i] + xi[i] * hr[i];
-      xr[i] = r;
-    }
-    fftInPlace(xr, xi, true);
-    const end = Math.min(x.length, start + len + h.length - 1);
-    for (let i = start; i < end; i++) y[i] += xr[i - start];
-  }
-  return y;
+  return fftConvolve(h, x);
 }
 
 /** FIR with the fast path for long filters on long signals. */
