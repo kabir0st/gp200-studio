@@ -4,7 +4,7 @@ import { getEffectName } from '@/core/effectNames';
 import { gearOf } from '@/core/patchGear';
 import type { PatchGear } from '@/core/patchGear';
 import {
-  activeFilterCount, describeClause, EMPTY_FILTER, matchesFilters, unreadGearCount,
+  activeFilterCount, describeClause, EMPTY_FILTER, gearHit, matchesFilters, unreadGearCount,
 } from '@/core/patchFilter';
 import type { FilterData, FilterSpec } from '@/core/patchFilter';
 
@@ -82,5 +82,50 @@ describe('helpers', () => {
   it('describes clauses', () => {
     expect(describeClause({ block: 3, model: 'JCM800' })).toBe('AMP: JCM800');
     expect(describeClause({ block: 8, model: null })).toBe('DLY: any');
+  });
+});
+
+describe('gearHit', () => {
+  const ampOn = ampName; // the default preset's AMP model
+  const basedOn = (id: number) => (id === defaultGear.ids[3] ? 'Marshall® JCM800™ 2203' : '');
+
+  it('finds a model by name, ignoring case', () => {
+    const hit = gearHit(defaultGear, ampOn.toUpperCase(), true, basedOn);
+    expect(hit?.name).toBe(ampOn);
+    expect(hit?.block).toBe(defaultGear.ids.findIndex((id) => getEffectName(id) === ampOn));
+  });
+
+  it('finds a model by its based-on text and ignores the trademark signs', () => {
+    expect(gearHit(defaultGear, 'marshall jcm800', true, basedOn)?.block).toBe(3);
+    expect(gearHit(defaultGear, 'JCM800 2203', true, basedOn)?.basedOn).toContain('JCM800');
+  });
+
+  it('needs at least 3 characters', () => {
+    expect(gearHit(defaultGear, 'jc', true, basedOn)).toBeNull();
+    expect(gearHit(defaultGear, ' jc ', true, basedOn)).toBeNull();
+    expect(gearHit(defaultGear, 'jcm', true, basedOn)).not.toBeNull();
+  });
+
+  it('skips switched-off blocks unless asked', () => {
+    const off = { ...defaultGear, on: 0 };
+    expect(gearHit(off, 'jcm800', false, basedOn)).toBeNull();
+    expect(gearHit(off, 'jcm800', true, basedOn)).not.toBeNull();
+  });
+
+  it('never matches unread gear or an empty block', () => {
+    expect(gearHit(null, 'jcm800', true, basedOn)).toBeNull();
+    const empty: PatchGear = { ids: new Array<number>(11).fill(0), on: 0x7ff };
+    expect(gearHit(empty, 'comp', true)?.block).toBe(0); // id 0 is the PRE compressor only
+    empty.ids[0] = 99999999;
+    expect(gearHit(empty, 'comp', true)).toBeNull();
+  });
+
+  it('lets matchesFilters accept a row through its gear, other conditions still apply', () => {
+    const d = data({ basedOnOf: basedOn });
+    expect(matchesFilters(1, 'A1', 'Clean', spec({ query: 'jcm800' }), d)).toBe(true);
+    expect(matchesFilters(2, 'A2', 'Clean', spec({ query: 'jcm800' }), d)).toBe(false); // unread
+    expect(matchesFilters(1, 'A1', 'Clean', spec({ query: 'jcm800', favouritesOnly: true }), d)).toBe(true);
+    expect(matchesFilters(1, 'A1', 'Clean', spec({ query: 'jcm800', setList: 'L9' }), d)).toBe(false);
+    expect(matchesFilters(1, 'A1', 'Clean', spec({ query: 'jc' }), d)).toBe(false);
   });
 });

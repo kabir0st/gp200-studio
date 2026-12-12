@@ -1,7 +1,7 @@
 // Live filters for the patch list: text, favourites, set list membership and
 // which gear a patch uses. All conditions are ANDed. Pure.
 
-import { SLOT_MODULES } from './effectNames';
+import { EFFECT_MAP, getEffectName, SLOT_MODULES } from './effectNames';
 import { effectIdsNamed, isBlockOn } from './patchGear';
 import type { PatchGear } from './patchGear';
 
@@ -33,6 +33,62 @@ export interface FilterData {
   favourites: ReadonlySet<number>;
   setListSlots: (listId: 'any' | string) => ReadonlySet<number>;
   gear: (PatchGear | null)[];
+  /** what an effect is based on (for the text search); absent = model names only */
+  basedOnOf?: (effectId: number) => string;
+}
+
+/** Text shorter than this only matches the patch name and slot, never gear. */
+export const MIN_GEAR_QUERY = 3;
+
+/** The first block of a patch whose model the search text names. */
+export interface GearHit {
+  block: number;
+  effectId: number;
+  name: string;
+  basedOn: string;
+}
+
+/**
+ * Whether `effectId` is a real model in `block`. An empty block reads as id 0,
+ * which is the PRE compressor and nothing in any other block.
+ */
+function isModel(block: number, effectId: number): boolean {
+  if (!(effectId in EFFECT_MAP)) return false;
+  return effectId !== 0 || block === 0;
+}
+
+const plain = (text: string) => text.replace(/[™®]/g, '').toLowerCase();
+
+/**
+ * The first block whose model name or "based on" text contains `query`
+ * (case-insensitive, ignoring the trademark signs). Only text of at least
+ * MIN_GEAR_QUERY characters searches gear, only switched-on blocks count
+ * unless `includeOff`, and a patch whose gear is not read never matches.
+ */
+export function gearHit(
+  gear: PatchGear | null | undefined,
+  query: string,
+  includeOff: boolean,
+  basedOnOf: (effectId: number) => string = () => '',
+): GearHit | null {
+  const needle = plain(query.trim());
+  if (!gear || needle.length < MIN_GEAR_QUERY) return null;
+  for (let block = 0; block < gear.ids.length; block++) {
+    const effectId = gear.ids[block];
+    if (!includeOff && !isBlockOn(gear, block)) continue;
+    if (!isModel(block, effectId)) continue;
+    const name = getEffectName(effectId);
+    const basedOn = basedOnOf(effectId);
+    if (plain(name).includes(needle) || plain(basedOn).includes(needle)) {
+      return { block, effectId, name, basedOn };
+    }
+  }
+  return null;
+}
+
+/** Whether the search text is found in the patch name or slot label. */
+export function textMatches(query: string, name: string | null, label: string): boolean {
+  return `${name ?? ''} ${label}`.toLowerCase().includes(query.trim().toLowerCase());
 }
 
 /** Whether a patch has the clause's gear (a patch with unread gear never does). */
@@ -52,7 +108,8 @@ export function matchesFilters(
   data: FilterData,
 ): boolean {
   const query = spec.query.trim().toLowerCase();
-  if (query && !`${name ?? ''} ${label}`.toLowerCase().includes(query)) return false;
+  if (query && !textMatches(query, name, label)
+    && !gearHit(data.gear[slot], query, spec.includeOff, data.basedOnOf)) return false;
   if (spec.favouritesOnly && !data.favourites.has(slot)) return false;
   if (spec.setList !== null && !data.setListSlots(spec.setList).has(slot)) return false;
   return spec.gear.every((clause) => clauseMatches(data.gear[slot], clause, spec.includeOff));

@@ -48,6 +48,8 @@ import {
 
 export interface PatchManagerSheetProps {
   open: boolean;
+  /** Show only patches using this model when the sheet opens (see PatchPicker incomingGear). */
+  findRequest?: { block: number; model: string; nonce: number } | null;
   onClose: () => void;
   connected: boolean;
   presetNames: (string | null)[];
@@ -125,6 +127,7 @@ const MOVE_NOTE = 'Writing takes about two seconds per patch. Cancel stops after
  */
 export function PatchManagerSheet({
   open,
+  findRequest = null,
   onClose,
   connected,
   presetNames,
@@ -701,6 +704,7 @@ export function PatchManagerSheet({
           onSelect={handleSelect}
           onActivate={handleActivateFromPicker}
           filters={pickerFilters}
+          incomingGear={findRequest}
           reorder={{
             moved: movedSet,
             onMove: handleDragMove,

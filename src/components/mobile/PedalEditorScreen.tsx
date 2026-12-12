@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from 'react';
 import type { EffectSlot } from '@/core/types';
 import { getEffectName, getSlotModule } from '@/core/effectNames';
+import { isBlockModel } from '@/core/patchGear';
 import { EFFECT_DESCRIPTIONS } from '@/core/effectDescriptions';
 import { getEffectParams, type KnobParam } from '@/core/effectParams';
 import { isKnobSynced } from '@/core/tempoSync';
@@ -23,6 +24,7 @@ interface PedalEditorScreenProps {
   onToggle: () => void;
   onChangeEffect: (effectId: number) => void;
   onParamChange: (paramIdx: number, value: number) => void;
+  onFindPatches?: (block: number, model: string) => void;
 }
 
 /**
@@ -42,6 +44,7 @@ export function PedalEditorScreen({
   onToggle,
   onChangeEffect,
   onParamChange,
+  onFindPatches,
 }: PedalEditorScreenProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   /** param the focus rail is pointed at — the last knob touched */
@@ -103,6 +106,16 @@ export function PedalEditorScreen({
         </span>
         <span className="m-identity-swap">SWAP</span>
       </button>
+
+      {onFindPatches && isBlockModel(slot.slotIndex, effectName) && (
+        <button
+          type="button"
+          className="m-find"
+          onClick={() => onFindPatches(slot.slotIndex, effectName)}
+        >
+          FIND PATCHES WITH THIS
+        </button>
+      )}
 
       {defs.length === 0 && <p className="m-empty">This block has no editable parameters.</p>}
 
