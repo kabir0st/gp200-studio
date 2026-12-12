@@ -6,6 +6,7 @@ import type { ExpAssignment, GP200Preset } from '@/core/types';
 import { getSlotModule, getEffectName, MODULE_COLORS } from '@/core/effectNames';
 import { getEffectParams } from '@/core/effectParams';
 import { defaultExpAssignments } from '@/core/controlRecords';
+import { useToneNamesVersion } from '@/hooks/useToneNamesVersion';
 
 /** EXP page indices matching the SysEx protocol */
 const EXP_PAGES = [
@@ -254,6 +255,7 @@ export function ControllerPanel({
   onMinMax,
   sendCC,
 }: ControllerPanelProps) {
+  useToneNamesVersion(); // re-render when a User IR or SnapTone is renamed
   const [selectedPage, setSelectedPage] = useState<number>(0);
   // Live EXP 1 test controls (optimistic: the device sends no feedback)
   const [livePosition, setLivePosition] = useState(0);

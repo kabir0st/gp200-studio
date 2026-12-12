@@ -4,6 +4,7 @@ import { SLOT_MODULES } from '@/core/effectNames';
 import { blockModelOptions } from '@/core/patchGear';
 import { activeFilterCount, describeClause } from '@/core/patchFilter';
 import type { FilterSpec } from '@/core/patchFilter';
+import { useToneNamesVersion } from '@/hooks/useToneNamesVersion';
 
 export interface PatchFilterBarProps {
   spec: FilterSpec;
@@ -24,6 +25,7 @@ const FIELD = 'font-mono-display text-caption min-h-10 sm:min-h-8 rounded px-2 b
 export function PatchFilterBar({
   spec, onChange, query, lists, shown, total, unread, onClear,
 }: PatchFilterBarProps) {
+  useToneNamesVersion(); // re-render when a User IR or SnapTone is renamed
   const [open, setOpen] = useState(false);
   const [block, setBlock] = useState(3);
   const [model, setModel] = useState('');

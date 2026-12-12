@@ -177,7 +177,7 @@ export function irNameFromFileName(fileName: string): string {
 
 // ------------------------------------------------------------------------------------------ records
 
-function tlv(type: number, data: Uint8Array): Uint8Array {
+export function tlv(type: number, data: Uint8Array): Uint8Array {
   const out = new Uint8Array(4 + data.length);
   const dv = new DataView(out.buffer);
   dv.setUint16(0, type, true);
@@ -252,10 +252,12 @@ function findRecord(frames: Uint8Array | Uint8Array[], type: number): Uint8Array
   return null;
 }
 
-export function parseIrNameReply(
+/** A name reply {u16 slot, u16 flag, u32 sum, name[16]} of record `type` (0x1009 User IR, 0x1012 SnapTone). */
+export function parseNameEntry(
   frames: Uint8Array | Uint8Array[],
+  type: number,
 ): { slot: number; flag: number; sum: number; name: string } | null {
-  const d = findRecord(frames, REC_IR_NAME);
+  const d = findRecord(frames, type);
   if (!d || d.length < 8 + NAME_FIELD) return null;
   const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
   let name = '';
@@ -265,6 +267,12 @@ export function parseIrNameReply(
     name += String.fromCharCode(b);
   }
   return { slot: dv.getUint16(0, true), flag: dv.getUint16(2, true), sum: dv.getUint32(4, true), name };
+}
+
+export function parseIrNameReply(
+  frames: Uint8Array | Uint8Array[],
+): { slot: number; flag: number; sum: number; name: string } | null {
+  return parseNameEntry(frames, REC_IR_NAME);
 }
 
 export function parseIrResult(

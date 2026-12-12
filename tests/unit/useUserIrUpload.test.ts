@@ -64,8 +64,8 @@ describe('readUserIrSlots', () => {
     pedal.irSlots[3] = { name: 'Fender Twin', flag: 0 };
     const slots = await settle(() => device.current.readUserIrSlots());
     expect(slots).toHaveLength(20);
-    expect(slots[0]).toEqual({ slot: 0, name: 'User IR', flag: 1, empty: true });
-    expect(slots[3]).toEqual({ slot: 3, name: 'Fender Twin', flag: 0, empty: false });
+    expect(slots[0]).toEqual({ slot: 0, name: 'User IR', flag: 1, empty: true, sum: 0 });
+    expect(slots[3]).toEqual({ slot: 3, name: 'Fender Twin', flag: 0, empty: false, sum: 0 });
     expect(device.current.userIrNames[3]).toBe('Fender Twin');
     expect(device.current.userIrNames).toHaveLength(20);
   });

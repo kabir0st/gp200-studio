@@ -14,9 +14,9 @@ export function IrLoaderBody() {
       <p>
         Open the <strong>PATCHES</strong> button in the top bar (see{' '}
         <A href="/guide/managing-patches">Managing patches</A>), find the{' '}
-        <strong>USER IRS</strong> list, and press{' '}
-        <strong>Load IR from WAV…</strong>. The list shows the names of the 20
-        slots, read from the pedal when you connect.
+        <strong>USER IRS &amp; SNAPTONES</strong> row, and press{' '}
+        <strong>Load IR from WAV…</strong>. The list under it shows the names of
+        the 20 slots, read from the pedal, and lets you rename a filled one.
       </p>
 
       <H2>Which files work</H2>

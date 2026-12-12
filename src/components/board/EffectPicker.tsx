@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
-import { getEffectsByModule, MODULE_COLORS } from '@/core/effectNames';
+import { getEffectsByModule, getStaticEffectName, MODULE_COLORS } from '@/core/effectNames';
 import { EFFECT_DESCRIPTIONS } from '@/core/effectDescriptions';
+import { useToneNamesVersion } from '@/hooks/useToneNamesVersion';
 import { Dialog } from '@/components/ui/Dialog';
 import { pedalArtUrl, type ManifestIndex, type PedalArtEntry } from './pedalManifest';
 
@@ -36,8 +37,10 @@ const OTHER = 'Other';
 function buildRows(module: string, artIndex: ManifestIndex | null): PickerRow[] {
   const effects = getEffectsByModule(module);
   return effects.map((effect) => {
-    const art = artIndex?.get(`${module}::${effect.name}`);
-    const basedOn = art?.basedOn ?? EFFECT_DESCRIPTIONS[effect.name] ?? '';
+    // Art and captions belong to the built-in model, not to a renamed User IR / SnapTone.
+    const staticName = getStaticEffectName(effect.effectId);
+    const art = artIndex?.get(`${module}::${staticName}`);
+    const basedOn = art?.basedOn ?? EFFECT_DESCRIPTIONS[staticName] ?? '';
     return { effectId: effect.effectId, name: effect.name, type: art?.type ?? OTHER, basedOn, art };
   });
 }
@@ -101,7 +104,9 @@ export function EffectPicker({
   onSelect,
   onClose,
 }: EffectPickerProps) {
-  const rows = useMemo(() => buildRows(module, artIndex), [module, artIndex]);
+  const toneNamesVersion = useToneNamesVersion();
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => buildRows(module, artIndex), [module, artIndex, toneNamesVersion]);
   const categories = useMemo(() => buildCategories(rows), [rows]);
 
   const [category, setCategory] = useState(ALL);

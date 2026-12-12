@@ -40,6 +40,15 @@ import type { GP200Preset } from '@/core/types';
  *    the pedal answers no query for about 1.5 s after the last frame (it was 1
  *    to 2 s on a GP-200, 2026-12). A new message starting at offset 0 restarts
  *    the assembly; a full upload right after a partial one worked.
+ *  - The 10 SnapTone slots answer the same query with record 0x1012 and the same
+ *    reply layout (default name "SnapTone", flag 1 = never loaded; the flag rule is
+ *    only confirmed for User IRs). Preset them through `snapToneSlots`.
+ *  - Renaming a User IR (record 0x100c) or SnapTone (0x1015) is one cmd 0x12 frame
+ *    {u16 slot, 2 zero bytes, 16 byte name}. The fake changes only the name (the
+ *    flag too, to 0, if the slot was filled; an empty slot keeps its flag) and
+ *    keeps the data sum, and never answers the rename itself. THIS RENAME
+ *    BEHAVIOUR IS FROM VLTN-Tone-Studio's protocol notes and is NOT yet confirmed
+ *    on a real pedal.
  *  - Selecting the slot the pedal is already on does not reload it, and
  *    writing the active slot leaves the edit buffer stale.
  */
@@ -79,6 +88,7 @@ export const SEED_FS_TABLES: Record<0 | 1 | 2, number[]> = {
 };
 
 const IR_SLOTS = 20;
+const SNAPTONE_SLOTS = 10;
 const IR_SAMPLES = 1024;
 /** Decoded bytes per frame of an IR upload. */
 const IR_FRAME_BYTES = 120;
@@ -100,6 +110,14 @@ export interface FakePedalOptions {
   dropIrFrames?: Iterable<number>;
   /** User IR slots whose uploads are ignored. */
   irFailSlots?: Iterable<number>;
+  /** Ignore every rename (the name stays as it was). */
+  ignoreRenames?: boolean;
+  /** Never answer a name read once a rename has been received. */
+  silentReadsAfterRename?: boolean;
+  /** A (broken) pedal whose rename also alters the slot's data sum. */
+  renameChangesSum?: boolean;
+  /** The name the pedal stores for a rename (e.g. upper-cased or truncated). */
+  renameStoresAs?: (name: string) => string;
 }
 
 export class FakePedal {
@@ -151,6 +169,20 @@ export class FakePedal {
   );
   /** The samples last stored in each User IR slot. */
   readonly irSamples: Int32Array[] = Array.from({ length: IR_SLOTS }, () => new Int32Array(IR_SAMPLES));
+  /** The 10 SnapTone slots: name, flag (1 = never loaded) and the data sum of the slot. */
+  readonly snapToneSlots: { name: string; flag: number; sum: number }[] = Array.from(
+    { length: SNAPTONE_SLOTS }, () => ({ name: 'SnapTone', flag: 1, sum: 0 }),
+  );
+  /** The data sum each User IR slot reports (set by an upload; presettable in tests). */
+  readonly irSums: number[] = Array.from({ length: IR_SLOTS }, () => 0);
+  /** SnapTone slots asked for their name, in order, answered or not. */
+  readonly snapToneNameQueries: number[] = [];
+  /** Renames received, in order, applied or not. */
+  readonly toneRenames: { kind: 'ir' | 'snaptone'; slot: number; name: string }[] = [];
+  ignoreRenames: boolean;
+  silentReadsAfterRename: boolean;
+  renameStoresAs?: (name: string) => string;
+  renameChangesSum: boolean;
   /** Slots asked for their name, in order, answered or not. */
   readonly irNameQueries: number[] = [];
   /** Completed User IR uploads received, accepted or not. */
@@ -173,6 +205,10 @@ export class FakePedal {
     this.silentIrNameReads = options.silentIrNameReads ?? false;
     this.dropIrFrames = new Set(options.dropIrFrames ?? []);
     this.irFailSlots = new Set(options.irFailSlots ?? []);
+    this.ignoreRenames = options.ignoreRenames ?? false;
+    this.silentReadsAfterRename = options.silentReadsAfterRename ?? false;
+    this.renameStoresAs = options.renameStoresAs;
+    this.renameChangesSum = options.renameChangesSum ?? false;
     this.slots = Array.from({ length: 256 }, (_, slot) => (
       dumpOf({ ...createDefaultPreset(), patchName: `Patch ${slot}` }, slot)
     ));
@@ -241,6 +277,14 @@ export class FakePedal {
     // whose payload is all zero past those four bytes is answered.
     if (cmd === 0x11 && single && type === 0x1009 && data.subarray(8, 28).every((byte) => byte === 0)) {
       this.irNameQuery(data);
+      return;
+    }
+    if (cmd === 0x11 && single && type === 0x1012 && data.subarray(8, 28).every((byte) => byte === 0)) {
+      this.snapToneNameQuery(data);
+      return;
+    }
+    if (cmd === 0x12 && single && (type === 0x100C || type === 0x1015)) {
+      this.rename(type === 0x100C ? 'ir' : 'snaptone', data);
       return;
     }
     const irFrame = cmd === 0x12 && (this.partial?.ir || (offset === 0 && type === 0x100A));
@@ -382,13 +426,45 @@ export class FakePedal {
     const slot = message[4] | (message[5] << 8);
     this.irNameQueries.push(slot);
     if (this.silentIrNameReads || slot >= IR_SLOTS) return;
+    if (this.silentReadsAfterRename && this.toneRenames.length > 0) return;
     const { name, flag } = this.irSlots[slot];
+    this.emit([this.nameReply(0x1009, slot, flag, this.irSums[slot], name)]);
+  }
+
+  private snapToneNameQuery(message: Uint8Array) {
+    const slot = message[4] | (message[5] << 8);
+    this.snapToneNameQueries.push(slot);
+    if (this.silentIrNameReads || slot >= SNAPTONE_SLOTS) return;
+    if (this.silentReadsAfterRename && this.toneRenames.length > 0) return;
+    const { name, flag, sum } = this.snapToneSlots[slot];
+    this.emit([this.nameReply(0x1012, slot, flag, sum, name)]);
+  }
+
+  private nameReply(type: number, slot: number, flag: number, sum: number, name: string): Uint8Array {
     const body = new Uint8Array(24);
     const view = new DataView(body.buffer);
     view.setUint16(0, slot, true);
     view.setUint16(2, flag, true);
+    view.setUint32(4, sum >>> 0, true);
     body.set([...name].slice(0, 15).map((char) => char.charCodeAt(0)), 8);
-    this.emit([this.irRecord(0x1009, body)]);
+    return this.irRecord(type, body);
+  }
+
+  /** A rename record {u16 slot, 2 zero bytes, 16 byte name}: only the name changes, and it is never answered. */
+  private rename(kind: 'ir' | 'snaptone', message: Uint8Array) {
+    const slot = message[4] | (message[5] << 8);
+    let name = '';
+    for (let i = 8; i < 24 && message[i] !== 0; i++) name += String.fromCharCode(message[i]);
+    this.toneRenames.push({ kind, slot, name });
+    const table = kind === 'ir' ? this.irSlots : this.snapToneSlots;
+    const entry = table[slot];
+    if (this.ignoreRenames || !entry) return;
+    entry.name = (this.renameStoresAs ? this.renameStoresAs(name) : name).slice(0, 15);
+    if (this.renameChangesSum) {
+      if (kind === 'ir') this.irSums[slot] += 1;
+      else this.snapToneSlots[slot].sum += 1;
+    }
+    if (entry.flag !== 1) entry.flag = 0; // a filled slot stays filled; an empty one keeps its flag
   }
 
   private irRecord(type: number, body: Uint8Array): Uint8Array {
@@ -414,6 +490,7 @@ export class FakePedal {
     const stored = this.irStatus === 1;
     if (stored) {
       this.irSlots[slot] = { name, flag: 0 };
+      this.irSums[slot] = sum >>> 0;
       this.irSamples[slot] = new Int32Array(IR_SAMPLES).map((_, i) => view.getInt32(28 + 4 * i, true));
     }
     if (this.silentIrResult) return;

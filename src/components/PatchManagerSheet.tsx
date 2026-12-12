@@ -9,8 +9,9 @@ import { usePickerFilters } from '@/hooks/usePickerFilters';
 import type { SetListsApi } from '@/hooks/useSetLists';
 import type { PatchGear } from '@/core/patchGear';
 import { UserIrDialog } from './UserIrDialog';
-import { USER_IR_SLOTS } from '@/core/userIr';
-import type { UserIrSlotInfo, UserIrUploadOptions, UserIrUploadResult } from '@/core/userIrDevice';
+import type { ToneKind, ToneSlot } from '@/core/toneSlots';
+import { ToneSlotsPanel } from './ToneSlotsPanel';
+import type { ToneRenameResult, UserIrSlotInfo, UserIrUploadOptions, UserIrUploadResult } from '@/core/userIrDevice';
 import { SlotWritePanel } from './SlotWritePanel';
 import { SysExCodec } from '@/core/SysExCodec';
 import {
@@ -90,6 +91,10 @@ export interface PatchManagerSheetProps {
   userIrNames: string[];
   /** Read the names of the 20 User IR slots from the pedal. */
   onReadUserIrSlots: () => Promise<UserIrSlotInfo[]>;
+  /** Read the names of the 10 SnapTone slots from the pedal. */
+  onReadSnapToneSlots: () => Promise<ToneSlot[]>;
+  /** Rename a filled User IR or SnapTone slot (name only). */
+  onRenameToneSlot: (kind: ToneKind, slot: number, name: string) => Promise<ToneRenameResult>;
   /** Load an IR into a User IR slot. */
   onUploadUserIr: (
     slot: number,
@@ -152,6 +157,8 @@ export function PatchManagerSheet({
   onExportRequest,
   userIrNames,
   onReadUserIrSlots,
+  onReadSnapToneSlots,
+  onRenameToneSlot,
   onUploadUserIr,
   errorMessage = null,
   onDismissError,
@@ -573,9 +580,8 @@ export function PatchManagerSheet({
         />
       </div>
 
-      {/* User-IR slots, enumerated once per connect. The first 20 are the
-          loadable User IRs; the pedal lists its 10 SnapTone names after them
-          (read-only). Loading a WAV into a User IR slot opens UserIrDialog. */}
+      {/* User IR and SnapTone slots (ToneSlotsPanel, read when opened; filled slots
+          can be renamed). Loading a WAV into a User IR slot opens UserIrDialog. */}
       {connected && userIrNames.length > 0 && (
         <div
           className="px-4 py-2 flex-shrink-0"
@@ -592,7 +598,7 @@ export function PatchManagerSheet({
             >
               {irListOpen && <span aria-hidden="true">▾</span>}
               {!irListOpen && <span aria-hidden="true">▸</span>}
-              USER IRS ({userIrNames.slice(0, USER_IR_SLOTS).length})
+              USER IRS &amp; SNAPTONES
             </button>
             <button
               type="button"
@@ -607,51 +613,12 @@ export function PatchManagerSheet({
             </button>
           </div>
           {irListOpen && (
-            <>
-              <ol
-                aria-label="User IRs"
-                className="mt-2 max-h-40 overflow-y-auto grid grid-cols-2 gap-x-4
-                  font-mono-display text-caption"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {userIrNames.slice(0, USER_IR_SLOTS).map((irName, slotPosition) => (
-                  // index IS the identity here: User-IR slots are positional on
-                  // the device, and duplicate default names are expected
-                  <li key={slotPosition} className="flex gap-2 py-0.5 min-w-0">
-                    <span style={{ color: 'var(--text-muted)' }}>
-                      {String(slotPosition + 1).padStart(2, '0')}
-                    </span>
-                    <span className="truncate">{irName || '—'}</span>
-                  </li>
-                ))}
-              </ol>
-              {userIrNames.length > USER_IR_SLOTS && (
-                <>
-                  <p
-                    className="font-mono-display text-caption mt-2"
-                    style={{ color: 'var(--text-muted)' }}
-                    title="Read-only: the pedal's SnapTone names"
-                  >
-                    SNAPTONES ({userIrNames.length - USER_IR_SLOTS})
-                  </p>
-                  <ol
-                    aria-label="SnapTones"
-                    className="mt-1 max-h-40 overflow-y-auto grid grid-cols-2 gap-x-4
-                      font-mono-display text-caption"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    {userIrNames.slice(USER_IR_SLOTS).map((irName, i) => (
-                      <li key={i} className="flex gap-2 py-0.5 min-w-0">
-                        <span style={{ color: 'var(--text-muted)' }}>
-                          {String(i + 1).padStart(2, '0')}
-                        </span>
-                        <span className="truncate">{irName || '—'}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </>
-              )}
-            </>
+            <ToneSlotsPanel
+              onReadUserIrSlots={onReadUserIrSlots}
+              onReadSnapToneSlots={onReadSnapToneSlots}
+              onRenameToneSlot={onRenameToneSlot}
+              writing={writing}
+            />
           )}
         </div>
       )}

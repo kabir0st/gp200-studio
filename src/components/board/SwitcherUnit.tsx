@@ -6,6 +6,7 @@ import { getEffectParams } from '@/core/effectParams';
 import { AudioMeters } from './AudioMeters';
 import { ActionIcon } from './ActionIcon';
 import { DeckPop } from './DeckPop';
+import { useToneNamesVersion } from '@/hooks/useToneNamesVersion';
 
 interface SwitcherUnitProps {
   preset: GP200Preset;
@@ -165,6 +166,7 @@ export function SwitcherUnit({
   onOpenFxLoop,
   onOpenPatchSettings,
 }: SwitcherUnitProps) {
+  useToneNamesVersion(); // re-render when a User IR or SnapTone is renamed
   const [openPop, setOpenPop] = useState<'settings' | null>(null);
 
   let slotLabel: string | null = null;
