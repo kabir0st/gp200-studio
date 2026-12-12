@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { PatchManagerSheet } from '@/components/PatchManagerSheet';
+import { PatchManagerSheet } from '../support/sheetHost';
 import { PRSTEncoder } from '@/core/PRSTEncoder';
 import { createDefaultPreset } from '@/core/defaultPreset';
 import { createZip } from '@/core/zipStore';
@@ -50,6 +50,7 @@ function renderSheet(overrides: Partial<Parameters<typeof PatchManagerSheet>[0]>
 const ROW_HEIGHT = 40;
 
 beforeEach(() => {
+  localStorage.clear();
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const slot = this.dataset?.slot;
     const top = slot === undefined ? 0 : Number(slot) * ROW_HEIGHT;

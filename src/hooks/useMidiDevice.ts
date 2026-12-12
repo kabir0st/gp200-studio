@@ -10,6 +10,7 @@ import { hexOfBytes } from '@/core/looperTriggers';
 import type { GP200Preset } from '@/core/types';
 import type { CCCommand } from '@/core/ccControl';
 import { presetNameCacheKey, loadCachedNames, saveCachedNames } from '@/core/presetNameCache';
+import { gearCacheKey, gearOf, loadCachedGear, saveCachedGear, type PatchGear } from '@/core/patchGear';
 import { patchDifferences } from '@/core/patchVerify';
 import type { BulkApplyOptions, BulkApplyProgress, BulkApplyResult } from '@/core/bulkApply';
 import { createPresetReadCollector } from '@/core/presetRead';
@@ -226,6 +227,8 @@ export interface UseMidiDeviceReturn {
   deviceName: string | null;
   currentSlot: number | null;
   presetNames: (string | null)[];
+  /** What each slot's patch is built from (null = not read yet), read with the names. */
+  slotGear: (PatchGear | null)[];
   namesLoadProgress: number;
   /** True while the background re-scan is verifying cache-seeded names against
    *  the device. Distinct from namesLoadProgress (which drives the first-load bar). */
@@ -463,6 +466,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   const [deviceName, setDeviceName] = useState<string | null>(null);
   const [currentSlot, setCurrentSlot] = useState<number | null>(null);
   const [presetNames, setPresetNames] = useState<(string | null)[]>(new Array(256).fill(null));
+  const [slotGear, setSlotGear] = useState<(PatchGear | null)[]>(new Array(256).fill(null));
   const [namesLoadProgress, setNamesLoadProgress] = useState(0);
   const [namesSyncing, setNamesSyncing] = useState(false);
   const [deviceInfo, setDeviceInfo] = useState<UseMidiDeviceReturn['deviceInfo']>(null);
@@ -476,6 +480,8 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   const outputRef          = useRef<GP200Output | null>(null);
   const inputRef           = useRef<GP200Input | null>(null);
   const presetNamesRef     = useRef<(string | null)[]>(new Array(256).fill(null));
+  const slotGearRef        = useRef<(PatchGear | null)[]>(new Array(256).fill(null));
+  const gearCacheKeyRef    = useRef<string | null>(null);
   const currentSlotRef     = useRef<number | null>(null);
   const namesLoadAbortRef  = useRef<boolean>(false);
   const namesLoadRunningRef = useRef<boolean>(false);
@@ -694,6 +700,24 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   /** Persist the current name list to localStorage under this device's key. */
   const persistNames = useCallback(() => {
     if (cacheKeyRef.current) saveCachedNames(cacheKeyRef.current, presetNamesRef.current);
+    if (gearCacheKeyRef.current) saveCachedGear(gearCacheKeyRef.current, slotGearRef.current);
+  }, []);
+
+  /** Show the names and gear held in the refs (one batched update for both). */
+  const publishNames = useCallback(() => {
+    setPresetNames([...presetNamesRef.current]);
+    setSlotGear([...slotGearRef.current]);
+  }, []);
+
+  /** Remember what a slot's patch is built from; a patch that won't parse leaves it unknown. */
+  const recordGear = useCallback((slot: number, read: () => GP200Preset) => {
+    let gear: PatchGear | null = null;
+    try {
+      gear = gearOf(read());
+    } catch {
+      gear = null;
+    }
+    slotGearRef.current[slot] = gear;
   }, []);
 
   const connect = useCallback(async () => {
@@ -740,6 +764,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
         // The GP-200 has no unique serial over MIDI, so key the name cache on the
         // generic deviceType byte + MIDI port name (effectively one per machine).
         cacheKeyRef.current = presetNameCacheKey(identity.deviceType, input.name);
+        gearCacheKeyRef.current = gearCacheKey(identity.deviceType, input.name);
 
         // Step 3-4: Enter editor mode
         setHandshakeStep('Editor Mode…');
@@ -828,6 +853,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
             setHandshakeStep(`Slot ${label} · ${p.patchName}`);
             if (s === slot) setCurrentPreset(p);
             presetNamesRef.current[s] = p.patchName;
+            recordGear(s, () => p);
           } catch {
             setHandshakeStep(`Slot ${label} · –`);
           }
@@ -847,7 +873,13 @@ export function useMidiDevice(): UseMidiDeviceReturn {
           const filledCount = presetNamesRef.current.filter((n) => n !== null).length;
           if (filledCount === 256) setNamesLoadProgress(256);
         }
-        setPresetNames([...presetNamesRef.current]);
+        const cachedGear = gearCacheKeyRef.current ? loadCachedGear(gearCacheKeyRef.current) : null;
+        if (cachedGear) {
+          for (let s = 0; s < 256; s++) {
+            if (slotGearRef.current[s] === null) slotGearRef.current[s] = cachedGear[s];
+          }
+        }
+        publishNames();
         // Persist the freshly-pulled bank names into the cache immediately.
         persistNames();
 
@@ -863,7 +895,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
       if (err instanceof Error) setErrorMessage(err.message);
       else setErrorMessage('Connection failed');
     }
-  }, [onMidiMessage, persistNames]);
+  }, [onMidiMessage, persistNames, publishNames, recordGear]);
 
   const disconnect = useCallback(() => {
     namesLoadAbortRef.current = true;
@@ -952,8 +984,11 @@ export function useMidiDevice(): UseMidiDeviceReturn {
    *  rest and every first attempt timed out. */
   const requestSlotName = useCallback(async (slot: number): Promise<string | null> => {
     const chunks = await readSlot(slot);
-    return chunks && SysExCodec.parsePresetName(chunks[0]);
-  }, [readSlot]);
+    if (!chunks) return null;
+    // The whole patch is in hand already, so its gear costs no extra traffic.
+    recordGear(slot, () => SysExCodec.parseReadChunks(chunks));
+    return SysExCodec.parsePresetName(chunks[0]);
+  }, [readSlot, recordGear]);
 
   /** Mute what the pedal says back while we move it between slots. It echoes each
    *  hop as a slot change and re-reports every block's state; acted on, those
@@ -1009,7 +1044,8 @@ export function useMidiDevice(): UseMidiDeviceReturn {
         }
         const stored = SysExCodec.parseReadChunks(reply);
         presetNamesRef.current[slot] = stored.patchName;
-        setPresetNames([...presetNamesRef.current]);
+        recordGear(slot, () => stored);
+        publishNames();
         const differences = patchDifferences(written, stored);
         if (differences.length === 0) {
           persistNames();
@@ -1022,7 +1058,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     persistNames();
     throw new Error(`${problem} after ${PUSH_ATTEMPTS} tries`);
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }), [pauseNameLoading, persistNames, readSlot, trackPatchWrite]);
+  }), [pauseNameLoading, persistNames, publishNames, readSlot, recordGear, trackPatchWrite]);
 
   const saveToSlot = useCallback(async (presetName: string, slot?: number): Promise<void> => trackPatchWrite(async () => {
     if (!outputRef.current) return;
@@ -1048,14 +1084,14 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     const stored = await requestSlotName(targetSlot);
     if (stored === null) throw new Error(`couldn't read ${label} back to confirm the save`);
     presetNamesRef.current[targetSlot] = stored;
-    setPresetNames([...presetNamesRef.current]);
+    publishNames();
     persistNames();
     if (stored.trim() !== asStoredName(presetName)) {
       throw new Error(`the pedal didn't keep the save: ${label} is still "${stored}"`);
     }
     // muteEchoes is a plain function over stable refs, like suppressFxFor.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }), [pauseNameLoading, requestSlotName, persistNames, trackPatchWrite]);
+  }), [pauseNameLoading, requestSlotName, persistNames, publishNames, trackPatchWrite]);
 
   const writePresetToSlot = useCallback(async (preset: GP200Preset, slot: number): Promise<void> => trackPatchWrite(async () => {
     await pauseNameLoading();
@@ -1133,17 +1169,17 @@ export function useMidiDevice(): UseMidiDeviceReturn {
       presetNamesRef.current[s] = name;
       // Batch UI updates: only re-render every BATCH_SIZE slots or on the last slot
       if ((s + 1) % BATCH_SIZE === 0 || s === 255) {
-        setPresetNames([...presetNamesRef.current]);
+        publishNames();
       }
       setNamesLoadProgress(s + 1);
       await wait(READ_GAP_MS);
     }
     // Final flush in case we stopped mid-batch
-    setPresetNames([...presetNamesRef.current]);
+    publishNames();
     namesLoadRunningRef.current = false;
     // Warm the cache with whatever this pass filled in.
     persistNames();
-  }, [requestSlotName, persistNames]);
+  }, [requestSlotName, persistNames, publishNames]);
 
   // Force-read every slot and correct any that drifted from the cache-seeded
   // values. Runs silently in the background after a cache hit; the Patch
@@ -1157,8 +1193,6 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     namesLoadRunningRef.current = true;
     namesLoadAbortRef.current = false;
     setNamesSyncing(true);
-    let changed = false;
-
     for (let s = 0; s < 256; s++) {
       if (namesLoadAbortRef.current) break;
       const name = await requestSlotName(s);
@@ -1167,15 +1201,16 @@ export function useMidiDevice(): UseMidiDeviceReturn {
       // than blanking a slot we already have a good name for.
       if (name !== null && name !== presetNamesRef.current[s]) {
         presetNamesRef.current[s] = name;
-        changed = true;
-        setPresetNames([...presetNamesRef.current]);
+        publishNames();
       }
       await wait(READ_GAP_MS);
     }
     namesLoadRunningRef.current = false;
     setNamesSyncing(false);
-    if (changed) persistNames();
-  }, [requestSlotName, persistNames]);
+    // The scan also re-read each slot's gear, which may differ from the cache.
+    publishNames();
+    persistNames();
+  }, [requestSlotName, persistNames, publishNames]);
 
   const refreshNames = useCallback(async (): Promise<void> => {
     await pauseNameLoading();
@@ -1187,12 +1222,15 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     })();
     for (let s = 0; s < 256; s++) {
       const inCurrentBank = bankBase >= 0 && s >= bankBase && s < bankBase + 4;
-      if (!inCurrentBank) presetNamesRef.current[s] = null;
+      if (!inCurrentBank) {
+        presetNamesRef.current[s] = null;
+        slotGearRef.current[s] = null;
+      }
     }
-    setPresetNames([...presetNamesRef.current]);
+    publishNames();
     setNamesLoadProgress(0);
     await loadPresetNames();
-  }, [pauseNameLoading, loadPresetNames]);
+  }, [pauseNameLoading, loadPresetNames, publishNames]);
 
   const renameSlot = useCallback(async (slot: number, name: string): Promise<void> => trackPatchWrite(async () => {
     await pauseNameLoading();
@@ -1741,7 +1779,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   }, [status, connect]);
 
   return {
-    status, handshakeStep, errorMessage, deviceName, currentSlot, presetNames, namesLoadProgress,
+    status, handshakeStep, errorMessage, deviceName, currentSlot, presetNames, slotGear, namesLoadProgress,
     namesSyncing,
     deviceInfo, currentPreset, userIrNames, deviceState,
     connect, disconnect, loadPresetNames, syncPresetNames, refreshNames,

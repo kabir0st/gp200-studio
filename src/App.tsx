@@ -38,6 +38,7 @@ import { RigSheet } from '@/components/RigSheet';
 import { FirmwareCompatDialog } from '@/components/FirmwareCompatDialog';
 import { ExportPresetDialog } from '@/components/ExportPresetDialog';
 import { PatchManagerSheet } from '@/components/PatchManagerSheet';
+import { useSetLists } from '@/hooks/useSetLists';
 import { createDefaultPreset } from '@/core/defaultPreset';
 import { slotFilename, type SlotWrite } from '@/core/patchBackup';
 import {
@@ -93,6 +94,7 @@ function App() {
     reset,
   } = usePreset();
   const midiDevice = useMidiDevice();
+  const setLists = useSetLists();
   const isPhone = useIsPhone();
   // Stage theme (light/dark). Owned here rather than in the board so both
   // trees switch the same document attribute; the board's power switch and the
@@ -1182,6 +1184,8 @@ function App() {
         onClose={() => setShowPatchManager(false)}
         connected={midiDevice.status === 'connected'}
         presetNames={midiDevice.presetNames}
+        slotGear={midiDevice.slotGear}
+        setLists={setLists}
         namesLoadProgress={midiDevice.namesLoadProgress}
         namesSyncing={midiDevice.namesSyncing}
         currentSlot={midiDevice.currentSlot}
