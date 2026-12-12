@@ -33,7 +33,8 @@ export function DrawersBody() {
         Everything that belongs to <em>this patch</em> but isn't a pedal lives in
         two deck drawers: <strong>FX LOOP</strong>, and <strong>SETTINGS</strong>{' '}
         , which is tabbed into <strong>Expression</strong>,{' '}
-        <strong>Footswitches</strong> and <strong>Bulk Apply</strong>. On a phone
+        <strong>Footswitches</strong>, <strong>Footswitch actions</strong> and{' '}
+        <strong>Bulk Apply</strong>. On a phone
         they are the FX Loop and Patch Settings sheets on the DEVICE tab.
       </p>
 
@@ -64,6 +65,11 @@ export function DrawersBody() {
         with the patch, so it survives an export and a save to the unit.
       </p>
       <Shot shot={CTRL} />
+      <p>
+        What each footswitch does on the pedal itself (tap, hold and combos in
+        Patch, Stomp and User mode) is a whole-pedal setting, edited in the{' '}
+        <strong>Footswitch actions</strong> tab; see its own guide page.
+      </p>
     </>
   );
 }

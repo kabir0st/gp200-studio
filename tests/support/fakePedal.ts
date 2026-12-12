@@ -21,6 +21,9 @@ import type { GP200Preset } from '@/core/types';
  *    useMidiDevice's pushPreset).
  *  - Every read of a stored patch fills two unused bytes in each CTRL record
  *    with leftovers (256 patches of a GP-200 read twice over USB).
+ *  - The three footswitch tables and the active mode are in the state dump
+ *    (0x100e x3, 0x1007), written one code per 0x100f frame, which the pedal
+ *    echoes verbatim (all verified on a GP-200). A write it drops is not echoed.
  *  - Selecting the slot the pedal is already on does not reload it, and
  *    writing the active slot leaves the edit buffer stale.
  */
@@ -52,6 +55,13 @@ export function withoutNoise(dump: Uint8Array): Uint8Array {
   return copy;
 }
 
+/** The footswitch tables a GP-200 was read with, 2026-12: FS1..FS8 tap/hold, then four combos. */
+export const SEED_FS_TABLES: Record<0 | 1 | 2, number[]> = {
+  0: [10, 10, 9, 9, 1, 5, 8, 7, 13, 0, 14, 0, 15, 0, 16, 0, 0, 0, 0, 21],
+  1: [12, 10, 11, 9, 1, 5, 2, 7, 3, 20, 4, 0, 23, 10, 24, 9, 0, 0, 0, 0],
+  2: new Array(20).fill(0),
+};
+
 export interface FakePedalOptions {
   /** Upload bursts to drop before accepting one, to exercise the retry. */
   dropUploads?: number;
@@ -78,6 +88,27 @@ export class FakePedal {
   dropUploads: number;
   /** Slots whose uploads the pedal always ignores, so a write there never lands. */
   readonly failUploadsTo = new Set<number>();
+
+  /** Each mode's 20 action codes, as the pedal holds them. */
+  readonly fsTables: Record<0 | 1 | 2, number[]> = {
+    0: [...SEED_FS_TABLES[0]], 1: [...SEED_FS_TABLES[1]], 2: [...SEED_FS_TABLES[2]],
+  };
+  /** The mode the footswitches work in (0 Patch, 1 Stomp, 2 User). */
+  activeFsMode: 0 | 1 | 2 = 1;
+  /** Every footswitch-code write received, in order; applied=false if dropped. */
+  readonly fsWrites: { mode: number; record: number; func: number; applied: boolean }[] = [];
+  /** Footswitch-mode writes received. */
+  readonly fsModeWrites: { mode: number; applied: boolean }[] = [];
+  /** 1-based numbers of the footswitch-code writes to ignore (no change, no echo). */
+  readonly dropFsWrites = new Set<number>();
+  /** Footswitch-code write number -> the code stored instead of the one sent. */
+  readonly garbleFsWrites = new Map<number, number>();
+  /** 1-based numbers of the footswitch-mode writes to ignore. */
+  readonly dropFsModeWrites = new Set<number>();
+  /** State dump requests received, answered or not. */
+  stateDumpRequests = 0;
+  /** Answer this many state dump requests, then go silent; null = always answer. */
+  answerStateDumps: number | null = null;
 
   private deafUntil = 0;
   private partial: { length: number; bytes: number[] } | null = null;
@@ -145,7 +176,12 @@ export class FakePedal {
     }
     if (cmd === 0x11 && sub === 0x1C) return; // no User IRs
     if (cmd === 0x11 && sub === 0x04) {
-      if (frame[14] === 0x06) this.replyStateDump();
+      if (frame[14] === 0x06) {
+        this.stateDumpRequests += 1;
+        if (this.answerStateDumps === null || this.stateDumpRequests <= this.answerStateDumps) {
+          this.replyStateDump();
+        }
+      }
       else this.emit([new Uint8Array([...HEADER, 0x12, 0x08, ...new Array(19).fill(0), 0xF7])]);
       return;
     }
@@ -159,7 +195,7 @@ export class FakePedal {
     if (this.partial.bytes.length < this.partial.length) return; // still waiting
     const message = new Uint8Array(this.partial.bytes);
     this.partial = null;
-    this.act(cmd, message);
+    this.act(cmd, message, frame);
   }
 
   /** The player picks another patch on the pedal itself. */
@@ -172,13 +208,66 @@ export class FakePedal {
     this.partial = null;
   }
 
-  private replyStateDump() {
+  /** The decoded state dump: TLV records, zero-padded to the length of a real one. */
+  private stateDumpPayload(): Uint8Array {
     const payload = new Uint8Array(846);
-    payload.set([0x07, 0x10, 0x48, 0x00, 0, 0, 0, 0, this.current, 0]);
-    this.emit(this.frames(payload));
+    let at = 0;
+    const record = (type: number, data: Uint8Array) => {
+      payload.set([type & 0xFF, type >> 8, data.length & 0xFF, data.length >> 8], at);
+      payload.set(data, at + 4);
+      at += 4 + data.length;
+    };
+    const general = new Uint8Array(72);
+    general[4] = this.current;
+    general[0x30] = this.activeFsMode;
+    record(0x1007, general);
+    for (const [index, name] of [[1, 'Rock'], [2, 'Pop']] as const) {
+      const style = new Uint8Array(20);
+      style[0] = index;
+      style.set([...name].map((char) => char.charCodeAt(0)), 4);
+      record(0x000a, style);
+    }
+    for (const mode of [0, 1, 2] as const) {
+      const table = new Uint8Array(40);
+      table[0] = mode;
+      table.set(this.fsTables[mode], 20);
+      record(0x100e, table);
+    }
+    return payload;
   }
 
-  private act(cmd: number, message: Uint8Array) {
+  private replyStateDump() {
+    this.emit(this.frames(this.stateDumpPayload()));
+  }
+
+  /** A footswitch-code write (0x100f) or footswitch-mode write (0x1008 at word 0x18). */
+  private footswitchWrite(message: Uint8Array, frame: Uint8Array): boolean {
+    const type = message[0] | (message[1] << 8);
+    if (type === 0x100f && message.length === 8) {
+      const mode = message[4] | (message[5] << 8);
+      const record = message[6];
+      const func = message[7];
+      const nth = this.fsWrites.length + 1;
+      const applied = mode <= 2 && record < 20 && !this.dropFsWrites.has(nth);
+      this.fsWrites.push({ mode, record, func, applied });
+      if (!applied) return true;
+      this.fsTables[mode as 0 | 1 | 2][record] = this.garbleFsWrites.get(nth) ?? func;
+      this.emit([frame]);
+      return true;
+    }
+    if (type === 0x1008 && message[4] === 0x18 && message[5] === 0) {
+      const mode = message[6];
+      const applied = mode <= 2 && !this.dropFsModeWrites.has(this.fsModeWrites.length + 1);
+      this.fsModeWrites.push({ mode, applied });
+      if (!applied) return true;
+      this.activeFsMode = mode as 0 | 1 | 2;
+      this.emit([frame]);
+      return true;
+    }
+    return false;
+  }
+
+  private act(cmd: number, message: Uint8Array, frame: Uint8Array) {
     const type = message[0] | (message[1] << 8);
     if (cmd === 0x11) {
       this.reads.push(message[6]);
@@ -201,6 +290,7 @@ export class FakePedal {
       this.upload(message);
       return;
     }
+    if (this.footswitchWrite(message, frame)) return;
     if (type === 0x1008 && message[4] === 0) {
       this.select(message[6]);
       return;

@@ -63,6 +63,8 @@ export interface UseMidiSendReturn {
   sendCtrlAssignment: (ctrlIndex: number, blockMask: number, state?: number) => void;
   // Device-global settings (0x12/0x08 settings-write family, docs §0.2)
   sendFsMode: (mode: number) => void;
+  /** One footswitch-table code: mode 0..2, record 0..19, action code. */
+  sendFsFunction: (mode: number, record: number, func: number) => void;
   sendFsTarget: (fs: number, kind: 'tap' | 'hold', actionId: number) => void;
   sendFsCombo: (comboIndex: number, actionId: number) => void;
   sendAutoCabMatch: (on: boolean) => void;
@@ -290,6 +292,13 @@ export function useMidiSend(opts: UseMidiSendOpts): UseMidiSendReturn {
     outputRef.current.send(SysExCodec.buildFsMode(mode));
   }, [outputRef]);
 
+  const sendFsFunction = useCallback((mode: number, record: number, func: number) => {
+    if (!outputRef.current) return;
+    suppressFxBriefly();
+    console.log(`[GP-200] FS table ${mode} record ${record}: 0x${func.toString(16)}`);
+    outputRef.current.send(SysExCodec.buildFsFunction(mode, record, func));
+  }, [outputRef]);
+
   const sendFsTarget = useCallback((fs: number, kind: 'tap' | 'hold', actionId: number) => {
     if (!outputRef.current) return;
     suppressFxBriefly();
@@ -389,6 +398,7 @@ export function useMidiSend(opts: UseMidiSendOpts): UseMidiSendReturn {
     sendExpMinMax,
     sendCtrlAssignment,
     sendFsMode,
+    sendFsFunction,
     sendFsTarget,
     sendFsCombo,
     sendAutoCabMatch,

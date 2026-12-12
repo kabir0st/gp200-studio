@@ -348,8 +348,8 @@ export function FootswitchPanel({
 
       <p className="text-xs mt-3" style={{ color: 'var(--text-secondary)' }}>
         Assignments are kept with the patch and included in exported .prst
-        files.{deviceHint} To trigger a CTRL from the pedal, map a footswitch
-        to it in the device&apos;s footswitch settings (Settings → Footswitch).
+        files.{deviceHint} To trigger a CTRL from the pedal, set a footswitch
+        to it in the Footswitch actions tab.
       </p>
     </div>
   );

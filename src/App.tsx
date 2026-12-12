@@ -1092,6 +1092,8 @@ function App() {
       midiDevice.sendCtrlAssignment(ctrlIndex, 0, current?.state ?? 0);
     },
     onOpenPatchManager: handleOpenPatchManager,
+    onReadFootswitchTables: midiDevice.readFootswitchTables,
+    onWriteFootswitchChanges: midiDevice.writeFootswitchChanges,
     onActivateSlot: handleActivateSlot,
     onOpenGuide: openGuide,
     onPanelOpen: trackPanelOpen,

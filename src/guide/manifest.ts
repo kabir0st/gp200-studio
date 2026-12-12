@@ -120,6 +120,23 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     lastmod: '2026-08-17',
   },
   {
+    id: 'footswitches',
+    slug: 'footswitch-actions',
+    navLabel: 'Footswitch actions',
+    title: 'Footswitch actions',
+    metaTitle: 'Edit GP-200 Footswitch Actions — GP200 Studio',
+    metaDescription:
+      'See and change what each GP-200 footswitch does in the Patch, Stomp and User tables: tap, hold and combo actions, written to the pedal and read back.',
+    blurb: 'What every footswitch does in Patch, Stomp and User mode, read from and written to the pedal.',
+    lastmod: '2026-12-12',
+    faq: [
+      {
+        q: 'Can I change what the GP-200 footswitches do from my computer?',
+        a: 'Yes. The Footswitch actions tab in Patch Settings shows the tap, hold and combo action of every footswitch in the Patch, Stomp and User tables, and writes your changes to the pedal and reads them back.',
+      },
+    ],
+  },
+  {
     id: 'bulk',
     slug: 'bulk-apply',
     navLabel: 'Bulk apply',

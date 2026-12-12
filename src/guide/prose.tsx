@@ -4,7 +4,7 @@ import { Card } from '@/components/ui/Card';
 /**
  * Shared typography for the guide's body copy. These existed as repeated
  * className strings inside the old single-file Guide; pulling them out keeps
- * the thirteen section files readable and keeps the styling in one place.
+ * the fourteen section files readable and keeps the styling in one place.
  */
 
 /**

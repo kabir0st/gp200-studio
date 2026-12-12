@@ -1155,6 +1155,23 @@ describe('SysExCodec: global settings writes (0x12/0x08 family)', () => {
     );
   });
 
+  it('buildFsFunction reproduces the frame verified on hardware (Patch, record 1, code 7)', () => {
+    expect(hex(SysExCodec.buildFsFunction(0, 1, 7)).replaceAll(' ', '')).toBe(
+      'f021257e47502d321208000000000f0100000400000000000000010007f7',
+    );
+  });
+
+  it('buildFsFunction nibbles mode, record and code into [21..28]', () => {
+    const msg = SysExCodec.buildFsFunction(2, 19, 0x1a);
+    expect(Array.from(msg.subarray(21, 29))).toEqual([0, 2, 0, 0, 1, 3, 1, 0x0a]);
+    expect(msg.length).toBe(30);
+  });
+
+  it('buildFsTarget and buildFsCombo are Stomp-mode buildFsFunction frames', () => {
+    expect(SysExCodec.buildFsTarget(3, 'hold', 0x0c)).toEqual(SysExCodec.buildFsFunction(1, 5, 0x0c));
+    expect(SysExCodec.buildFsCombo(2, 0x07)).toEqual(SysExCodec.buildFsFunction(1, 18, 0x07));
+  });
+
   it('nibbles action ids above 0x0f across bytes [27],[28]', () => {
     const msg = SysExCodec.buildFsTarget(3, 'tap', 0x1a); // CTRL 8
     expect(msg[27]).toBe(0x01);

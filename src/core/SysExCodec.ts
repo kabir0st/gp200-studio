@@ -26,8 +26,10 @@ const FILE_CONTENT_START = 0x30;
  *   0x000a len=20  drum style-group name: u16 index, name ASCII @ payload[4],
  *                  zero-terminated (indexes 1..11 factory genres, 12..19
  *                  "User1".."User8"; trailing bytes are stale device RAM)
- *   0x100e len=40  footswitch-mode template: u16 index (0..2), then 8
- *                  action-id pairs , raw until the FS template decode lands
+ *   0x100e len=40  footswitch table, one record per mode (0 Patch, 1 Stomp,
+ *                  2 User): u16 LE mode, 18 bytes kept as read, then 20 action
+ *                  codes at payload[20] (see src/core/footswitchTables.ts).
+ *                  The active mode is the 0x1007 record's u16 at payload[0x30].
  */
 export interface DeviceStateDump {
   /** Currently active preset slot 0..255. */
@@ -1037,28 +1039,35 @@ export const SysExCodec = {
   },
 
   /**
-   * FS TAP/HOLD target: record index at [26] = (fs-1)*2 + (0 TAP / 1 HOLD),
-   * action id nibbled across [27] (high) / [28] (low). Action ids live in
-   * src/core/footswitchSettings.ts (captures: fs-1-tap/hold-all-changes,
-   * FS-Tap-None-Set-1-8).
+   * One footswitch-table write (TLV 0x100F: u16 LE mode, u8 record, u8 func),
+   * carried by the settings-write frame. Mode is the byte at [21]/[22]
+   * (0 Patch, 1 Stomp, 2 User), record at [25]/[26] (0..15 = (fs-1)*2 + hold,
+   * 16..19 = combos), function code at [27]/[28]; each as high/low nibble.
+   * Verified on hardware: mode 0, record 1, code 7 is
+   * F021257E47502D321208000000000F0100000400000000000000010007F7.
+   */
+  buildFsFunction(mode: number, record: number, func: number): Uint8Array {
+    return this.buildSettingsWrite({
+      b14: 0x0F,
+      b21: (mode >> 4) & 0x0F, b22: mode & 0x0F,
+      b25: (record >> 4) & 0x0F, b26: record & 0x0F,
+      b27: (func >> 4) & 0x0F, b28: func & 0x0F,
+    });
+  },
+
+  /**
+   * FS TAP/HOLD target in Stomp mode: record index = (fs-1)*2 + (0 TAP / 1
+   * HOLD). Action ids live in src/core/deviceSettings.ts (captures:
+   * fs-1-tap/hold-all-changes, FS-Tap-None-Set-1-8).
    */
   buildFsTarget(fs: number, kind: 'tap' | 'hold', actionId: number): Uint8Array {
     let holdBit = 0;
     if (kind === 'hold') holdBit = 1;
-    const record = (fs - 1) * 2 + holdBit;
-    return this.buildSettingsWrite({
-      b14: 0x0F, b22: 0x01,
-      b25: 0x00, b26: record,
-      b27: (actionId >> 4) & 0x0F, b28: actionId & 0x0F,
-    });
+    return this.buildFsFunction(1, (fs - 1) * 2 + holdBit, actionId);
   },
 
-  /** FS combo target: combo 0..3 = FS1+5..FS4+8 (capture: fs-combination-set-none). */
+  /** FS combo target in Stomp mode: combo 0..3 = FS1+5..FS4+8 (capture: fs-combination-set-none). */
   buildFsCombo(comboIndex: number, actionId: number): Uint8Array {
-    return this.buildSettingsWrite({
-      b14: 0x0F, b22: 0x01,
-      b25: 0x01, b26: comboIndex & 0x03,
-      b27: (actionId >> 4) & 0x0F, b28: actionId & 0x0F,
-    });
+    return this.buildFsFunction(1, 16 + (comboIndex & 0x03), actionId);
   },
 };

@@ -21,6 +21,17 @@ import {
   describeMissingDevice,
   describeSysexDenied,
 } from '@/core/midiPortDiagnostics';
+import {
+  FS_MODE_NAMES,
+  describeFsRecord,
+  parseFsTables,
+  verifyFsTables,
+  type FsEdit,
+  type FsModeIndex,
+  type FsTables,
+  type FsWriteResult,
+} from '@/core/footswitchTables';
+import { fsActionLabel } from '@/core/deviceSettings';
 import { useMidiSend } from './useMidiSend';
 
 const READ_TIMEOUT_MS = 3000;
@@ -32,6 +43,13 @@ const READ_GAP_MS = 20;
 const PUSH_ATTEMPTS = 3;
 /** The upload's first record, which a read doesn't have. */
 const UPLOAD_RECORD_LENGTH = 8;
+
+/** Gap between footswitch-table frames; each is tiny, but the pedal is not fast. */
+const FS_FRAME_GAP_MS = 40;
+/** After the last footswitch write, before reading the tables back. */
+const FS_SETTLE_MS = 300;
+/** Footswitch dump reads: first try, then one more. */
+const FS_READ_ATTEMPTS = 2;
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -147,6 +165,23 @@ async function describeHandshakeFailure(err: unknown, sawAnyBytes: boolean): Pro
   });
 }
 
+export type { FsWriteResult };
+
+/** "FS3 hold in Stomp", for messages. */
+function describeFsEdit(edit: FsEdit): string {
+  const info = describeFsRecord(edit.record);
+  const where = info.kind === 'combo' ? info.label : `FS${info.fs} ${info.kind}`;
+  return `${where} in ${FS_MODE_NAMES[edit.mode]}`;
+}
+
+function describeFsMismatches(mismatches: FsEdit[]): string {
+  const shown = mismatches.slice(0, 3).map((m) => (
+    `${describeFsEdit(m)} is ${fsActionLabel(m.to)}, not ${fsActionLabel(m.from)}`
+  ));
+  const more = mismatches.length - shown.length;
+  return shown.join('; ') + (more > 0 ? `; and ${more} more` : '');
+}
+
 export interface UseMidiDeviceReturn {
   status: 'disconnected' | 'connecting' | 'handshaking' | 'connected' | 'error';
   handshakeStep: string | null;
@@ -221,6 +256,19 @@ export interface UseMidiDeviceReturn {
   sendCtrlAssignment: (ctrlIndex: number, blockMask: number, state?: number) => void;
   // Device-global settings (0x12/0x08 settings-write family, docs §0.2)
   sendFsMode: (mode: number) => void;
+  /** Read the three footswitch tables (and the active mode) fresh from the
+   *  pedal. Throws an Error with a plain message when the pedal doesn't answer,
+   *  the data is malformed, a patch write is running or another footswitch
+   *  operation is. Keeps deviceState in step. */
+  readFootswitchTables: () => Promise<FsTables>;
+  /** Write the edits (and the active mode, when given), read every table back
+   *  and check all of it; on any difference write the edited records back and
+   *  say what the pedal holds. Never throws for a pedal problem. A call made
+   *  while another footswitch operation runs returns ok=false, untouched. */
+  writeFootswitchChanges: (
+    edits: FsEdit[],
+    activeMode?: FsModeIndex | null,
+  ) => Promise<FsWriteResult>;
   sendFsTarget: (fs: number, kind: 'tap' | 'hold', actionId: number) => void;
   sendFsCombo: (comboIndex: number, actionId: number) => void;
   sendAutoCabMatch: (on: boolean) => void;
@@ -378,6 +426,12 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   const currentSlotRef     = useRef<number | null>(null);
   const namesLoadAbortRef  = useRef<boolean>(false);
   const namesLoadRunningRef = useRef<boolean>(false);
+  // Whole-patch / save operations in flight. Footswitch reads would interleave
+  // their own request with a write that must hear nothing else.
+  const patchWritesRef = useRef(0);
+  // One footswitch read or write at a time: both take over the input handler.
+  const fsBusyRef = useRef(false);
+  const fsReadRef = useRef<Promise<FsTables> | null>(null);
   // localStorage cache key for this device's slot names (deviceType + port name),
   // computed during the handshake. null until connected / storage unavailable.
   const cacheKeyRef        = useRef<string | null>(null);
@@ -485,6 +539,12 @@ export function useMidiDevice(): UseMidiDeviceReturn {
           const hex = Array.from(data.subarray(10, 28), (b) => b.toString(16).padStart(2, '0')).join(' ');
           console.log(`[GP-200] same-slot change frame ignored (slot=${slot}, data[10..27]=${hex})`);
         }
+      } else if (data[14] === 0x0F && data.length === 30 && data[18] === 0x04) {
+        // Footswitch-table write echo (TLV 0x100F, sub=0x08 with data[14]=0x0F
+        // and the 4-byte length at [18]): [22] carries the mode and [26] the
+        // record, which the FX-state branch below would take for a block and
+        // its state. Ignored whether or not the suppression window is up.
+        console.log(`[GP-200] footswitch table echo ignored (mode=${data[22]} record=${data[26]})`);
       } else if (suppressFxCountRef.current === 0) {
         // FX state response: device reports effect toggle from hardware
         // data[22]=block_id (0=PRE..10=VOL), data[24]=state (0=OFF, non-zero=ON)
@@ -762,6 +822,16 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     setDeviceState(null);
   }, []);
 
+  /** Run a patch write, counted, so footswitch reads can tell one is running. */
+  const trackPatchWrite = useCallback(async <T,>(run: () => Promise<T>): Promise<T> => {
+    patchWritesRef.current += 1;
+    try {
+      return await run();
+    } finally {
+      patchWritesRef.current -= 1;
+    }
+  }, []);
+
   /** Abort background name loading and wait for it to stop */
   const pauseNameLoading = useCallback(async () => {
     if (namesLoadRunningRef.current) {
@@ -833,7 +903,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     suppressSlotEchoUntilRef.current = Date.now() + ms;
   }
 
-  const pushPreset = useCallback(async (preset: GP200Preset, slot: number): Promise<GP200Preset> => {
+  const pushPreset = useCallback(async (preset: GP200Preset, slot: number): Promise<GP200Preset> => trackPatchWrite(async () => {
     await pauseNameLoading();
     const label = SysExCodec.slotToLabel(slot);
     console.log(`[GP-200] push: slot=${slot} (${label}) name="${preset.patchName}"`);
@@ -892,9 +962,9 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     persistNames();
     throw new Error(`${problem} after ${PUSH_ATTEMPTS} tries`);
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [pauseNameLoading, persistNames, readSlot]);
+  }), [pauseNameLoading, persistNames, readSlot, trackPatchWrite]);
 
-  const saveToSlot = useCallback(async (presetName: string, slot?: number): Promise<void> => {
+  const saveToSlot = useCallback(async (presetName: string, slot?: number): Promise<void> => trackPatchWrite(async () => {
     if (!outputRef.current) return;
     await pauseNameLoading();
     const output = outputRef.current;
@@ -925,9 +995,9 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     }
     // muteEchoes is a plain function over stable refs, like suppressFxFor.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [pauseNameLoading, requestSlotName, persistNames]);
+  }), [pauseNameLoading, requestSlotName, persistNames, trackPatchWrite]);
 
-  const writePresetToSlot = useCallback(async (preset: GP200Preset, slot: number): Promise<void> => {
+  const writePresetToSlot = useCallback(async (preset: GP200Preset, slot: number): Promise<void> => trackPatchWrite(async () => {
     await pauseNameLoading();
     if (!outputRef.current) throw new Error('Not connected');
     const output = outputRef.current;
@@ -983,7 +1053,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     }
     await saveToSlot(preset.patchName, slot);
     console.log(`[GP-200] writeToSlot complete: ${label} → "${preset.patchName}"`);
-  }, [pauseNameLoading, saveToSlot]);
+  }), [pauseNameLoading, saveToSlot, trackPatchWrite]);
 
   const loadPresetNames = useCallback(async (): Promise<void> => {
     if (!outputRef.current || !inputRef.current) return;
@@ -1064,7 +1134,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     await loadPresetNames();
   }, [pauseNameLoading, loadPresetNames]);
 
-  const renameSlot = useCallback(async (slot: number, name: string): Promise<void> => {
+  const renameSlot = useCallback(async (slot: number, name: string): Promise<void> => trackPatchWrite(async () => {
     await pauseNameLoading();
     if (!outputRef.current) throw new Error('Not connected');
     const output = outputRef.current;
@@ -1092,7 +1162,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
       }
     }
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [pauseNameLoading, saveToSlot]);
+  }), [pauseNameLoading, saveToSlot, trackPatchWrite]);
 
   // Bulk apply: write the same CTRL assignments and/or patch volume into many
   // saved patches. Per slot this replays the proven renameSlot sequence —
@@ -1109,7 +1179,7 @@ export function useMidiDevice(): UseMidiDeviceReturn {
   const bulkApply = useCallback(async (
     slots: number[],
     options: BulkApplyOptions,
-  ): Promise<BulkApplyResult> => {
+  ): Promise<BulkApplyResult> => trackPatchWrite(async () => {
     await pauseNameLoading();
     if (!outputRef.current) throw new Error('Not connected');
     const output = outputRef.current;
@@ -1175,7 +1245,185 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     }
     return { done, cancelled: bulkApplyAbortRef.current, failed };
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [pauseNameLoading, requestSlotName, saveToSlot]);
+  }), [pauseNameLoading, requestSlotName, saveToSlot, trackPatchWrite]);
+
+  // Footswitch tables: read from a fresh state dump, written one code per
+  // frame. Neither the write nor its echo is acknowledged, so a write is only
+  // believed after every table has been read back and compared.
+
+  /** One fresh state-dump read, one retry. Callers hold fsBusyRef. */
+  const readFsTablesNow = useCallback(async (): Promise<FsTables> => {
+    await pauseNameLoading();
+    let problem = 'The pedal is not connected.';
+    for (let attempt = 0; attempt < FS_READ_ATTEMPTS; attempt++) {
+      const input = inputRef.current;
+      const output = outputRef.current;
+      if (!input || !output) throw new Error('The pedal is not connected.');
+      try {
+        const collecting = collectChunks(input, 0x12, 0x4E, 5, READ_TIMEOUT_MS, onMidiMessage);
+        // Listen before asking, so no chunk of the answer can be missed.
+        collecting.catch(() => undefined); // a failed send must not leave this unhandled
+        output.send(SysExCodec.buildStateDumpRequest());
+        const dump = SysExCodec.parseStateDump(await collecting);
+        const tables = parseFsTables(dump);
+        if (tables) {
+          // The connect-time dump would otherwise keep showing the old tables.
+          setDeviceState(dump);
+          return tables;
+        }
+        problem = "The pedal's footswitch settings came back in a form this app does not understand.";
+      } catch {
+        problem = "The pedal didn't answer when asked for its footswitch settings.";
+      }
+      await wait(READ_GAP_MS);
+    }
+    throw new Error(problem);
+  }, [onMidiMessage, pauseNameLoading]);
+
+  const readFootswitchTables = useCallback(async (): Promise<FsTables> => {
+    if (!inputRef.current || !outputRef.current) throw new Error('The pedal is not connected.');
+    // Two callers asking at once (a re-mounted panel) share one read.
+    if (fsReadRef.current) return fsReadRef.current;
+    if (fsBusyRef.current) throw new Error('A footswitch change is already in progress.');
+    if (patchWritesRef.current > 0) {
+      throw new Error('A patch is being written to the pedal. Try again once it has finished.');
+    }
+    fsBusyRef.current = true;
+    const read = readFsTablesNow().finally(() => {
+      fsBusyRef.current = false;
+      fsReadRef.current = null;
+    });
+    fsReadRef.current = read;
+    return read;
+  }, [readFsTablesNow]);
+
+  const writeFootswitchChanges = useCallback(async (
+    edits: FsEdit[],
+    activeMode?: FsModeIndex | null,
+  ): Promise<FsWriteResult> => {
+    const refuse = (message: string): FsWriteResult => (
+      { ok: false, tables: null, notLanded: [], rolledBack: null, message }
+    );
+    if (!inputRef.current || !outputRef.current) {
+      return refuse('The pedal is not connected, so nothing was changed.');
+    }
+    if (fsBusyRef.current) {
+      return refuse('Another footswitch change is still running, so nothing was changed.');
+    }
+    if (patchWritesRef.current > 0) {
+      return refuse('A patch is being written to the pedal, so nothing was changed. Try again once it has finished.');
+    }
+    fsBusyRef.current = true;
+    let tables: FsTables | null = null;
+    try {
+      let before: FsTables;
+      try {
+        before = await readFsTablesNow();
+      } catch {
+        return refuse("Couldn't read the pedal's current footswitch settings, so nothing was changed.");
+      }
+
+      // What every table should hold afterwards: the pedal as it was now, plus the edits.
+      const expected: Record<FsModeIndex, number[]> = {
+        0: [...before.tables[0].codes],
+        1: [...before.tables[1].codes],
+        2: [...before.tables[2].codes],
+      };
+      for (const edit of edits) expected[edit.mode][edit.record] = edit.to;
+      // Only edits that change something are sent, and only those can need undoing.
+      const changing = edits.filter((edit) => before.tables[edit.mode].codes[edit.record] !== edit.to);
+      const wantMode = activeMode ?? null;
+      const modeChanges = wantMode !== null && before.activeMode !== wantMode;
+
+      const frames = changing.length + (modeChanges ? 1 : 0);
+      // Every frame is echoed, as is every rewrite: keep the echoes out of the editor.
+      suppressFxFor(2 * frames * FS_FRAME_GAP_MS + 2 * FS_SETTLE_MS + 1000);
+      for (const edit of changing) {
+        send.sendFsFunction(edit.mode, edit.record, edit.to);
+        await wait(FS_FRAME_GAP_MS);
+      }
+      if (wantMode !== null && modeChanges) {
+        send.sendFsMode(wantMode);
+        await wait(FS_FRAME_GAP_MS);
+      }
+
+      let problem: string;
+      let notLanded: FsEdit[];
+      await wait(FS_SETTLE_MS);
+      try {
+        tables = await readFsTablesNow();
+        const mismatches = verifyFsTables(expected, tables);
+        const modeWrong = wantMode !== null && tables.activeMode !== wantMode;
+        if (mismatches.length === 0 && !modeWrong) {
+          const count = changing.length + (modeChanges ? 1 : 0);
+          const saved = count === 0 ? 'Nothing needed changing.' : `Saved ${count} change${count === 1 ? '' : 's'} to the pedal.`;
+          return { ok: true, tables, notLanded: [], rolledBack: null, message: saved };
+        }
+        const keys = new Set(mismatches.map((m) => `${m.mode}:${m.record}`));
+        notLanded = edits.filter((edit) => keys.has(`${edit.mode}:${edit.record}`));
+        const edited = new Set(edits.map((edit) => `${edit.mode}:${edit.record}`));
+        notLanded.push(...mismatches.filter((m) => !edited.has(`${m.mode}:${m.record}`)));
+        const parts: string[] = [];
+        if (mismatches.length > 0) parts.push(describeFsMismatches(mismatches));
+        if (modeWrong) {
+          const now = tables.activeMode === null ? 'unknown' : FS_MODE_NAMES[tables.activeMode];
+          parts.push(`the footswitch mode is ${now}, not ${FS_MODE_NAMES[wantMode]}`);
+        }
+        problem = `The pedal did not keep every change: ${parts.join('; ')}.`;
+      } catch {
+        tables = null;
+        notLanded = [...edits];
+        problem = "The pedal didn't answer when read back, so the changes can't be confirmed.";
+      }
+
+      // Put back what we touched, as it was before this call.
+      for (const edit of changing) {
+        const old = before.tables[edit.mode].codes[edit.record];
+        send.sendFsFunction(edit.mode, edit.record, old);
+        await wait(FS_FRAME_GAP_MS);
+      }
+      if (modeChanges && before.activeMode !== null) {
+        send.sendFsMode(before.activeMode);
+        await wait(FS_FRAME_GAP_MS);
+      }
+      await wait(FS_SETTLE_MS);
+      try {
+        tables = await readFsTablesNow();
+      } catch {
+        tables = null;
+        return {
+          ok: false, tables: null, notLanded, rolledBack: false,
+          message: `${problem} The old settings were written back, but the pedal could not be read to confirm them. Reconnect and check the footswitch settings.`,
+        };
+      }
+      const restored = verifyFsTables(
+        { 0: before.tables[0].codes, 1: before.tables[1].codes, 2: before.tables[2].codes },
+        tables,
+      );
+      const modeBack = before.activeMode === null || tables.activeMode === before.activeMode;
+      if (restored.length === 0 && modeBack) {
+        return {
+          ok: false, tables, notLanded, rolledBack: true,
+          message: `${problem} Those changes were undone: the pedal holds what it did before.`,
+        };
+      }
+      return {
+        ok: false, tables, notLanded, rolledBack: false,
+        message: `${problem} Writing the old settings back did not fully work either: ${describeFsMismatches(restored)}. The pedal's footswitches may not be as they were.`,
+      };
+    } catch (err) {
+      // Nothing above should throw; if something does, still say so plainly.
+      const reason = err instanceof Error ? err.message : String(err);
+      return {
+        ok: false, tables, notLanded: [...edits], rolledBack: false,
+        message: `The footswitch change failed (${reason}). Reconnect and check the footswitch settings.`,
+      };
+    } finally {
+      fsBusyRef.current = false;
+    }
+    // suppressFxFor is a plain function over a stable ref, like muteEchoes' use.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [readFsTablesNow, send.sendFsFunction, send.sendFsMode]);
 
   // All send* helpers + device-callback setters come from useMidiSend (see
   // the top of the hook where `send` is instantiated). The return value at
@@ -1226,6 +1474,8 @@ export function useMidiDevice(): UseMidiDeviceReturn {
     sendExpMinMax: send.sendExpMinMax,
     sendCtrlAssignment: send.sendCtrlAssignment,
     sendFsMode: send.sendFsMode,
+    readFootswitchTables,
+    writeFootswitchChanges,
     sendFsTarget: send.sendFsTarget,
     sendFsCombo: send.sendFsCombo,
     sendAutoCabMatch: send.sendAutoCabMatch,
