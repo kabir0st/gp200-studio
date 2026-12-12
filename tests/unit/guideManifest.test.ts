@@ -36,12 +36,13 @@ const LEGACY_IDS = [
   'loudness',
   'connect',
   'files',
+  'gp1x0',
   'requirements',
 ];
 
 describe('guide manifest', () => {
   it('has one entry per original guide section', () => {
-    expect(GUIDE_SECTIONS).toHaveLength(19);
+    expect(GUIDE_SECTIONS).toHaveLength(20);
   });
 
   it('keeps the original anchor ids, in order', () => {

@@ -17,6 +17,7 @@ import { NamImportBody } from './namImport';
 import { LoudnessBody } from './loudness';
 import { ConnectBody } from './connect';
 import { FilesBody } from './files';
+import { Gp1x0Body } from './gp1x0';
 import { RequirementsBody } from './requirements';
 
 /**
@@ -47,5 +48,6 @@ export const SECTION_BODIES: Readonly<Record<string, ComponentType>> = {
   'match-loudness': LoudnessBody,
   'connect-gp-200': ConnectBody,
   'prst-files': FilesBody,
+  'gp-150-gp-180': Gp1x0Body,
   requirements: RequirementsBody,
 };

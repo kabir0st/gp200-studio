@@ -36,6 +36,16 @@ export function RequirementsBody() {
         one-time microphone permission for the input.
       </p>
 
+      <H2>Supported pedals</H2>
+      <p>
+        The main editor is for the GP-200 family: GP-200, GP-200R, GP-200X,
+        GP-200JR and GP-200LT. The Valeton GP-150 and GP-180 have their own
+        page, <A href="/gp150-gp180">/gp150-gp180</A>, which is new and has not
+        been tried on a real GP-150 or GP-180 (see the{' '}
+        <A href="/guide/gp-150-gp-180">GP-150 and GP-180</A> section). Other
+        Valeton pedals are not supported.
+      </p>
+
       <H2>Privacy</H2>
       <p>
         Your patches never leave your machine , there is no account and no

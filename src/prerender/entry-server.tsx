@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Landing } from '@/components/Landing';
 import { StartScreen } from '@/components/start/StartScreen';
 import { EditorShell } from './EditorShell';
+import { Gp1x0Shell } from '@/components/gp1x0/Gp1x0Shell';
 import { GuideHub } from '@/guide/GuideHub';
 import { GuideSectionPage } from '@/guide/GuideSection';
 import { NotFound } from '@/guide/NotFound';
@@ -58,6 +59,7 @@ function bodyFor(route: Route): string {
   if (route.path === '/') return renderToStaticMarkup(<FrontPage component={StartScreen} />);
   if (route.path === '/home') return renderToStaticMarkup(<FrontPage component={Landing} />);
   if (route.path === '/editor') return renderToStaticMarkup(<EditorShell />);
+  if (route.path === '/gp150-gp180') return renderToStaticMarkup(<Gp1x0Shell />);
   if (route.path === '/404') return renderToStaticMarkup(<NotFound />);
   if (route.path === '/guide') return renderToStaticMarkup(<GuideHub />);
   const slug = route.path.replace('/guide/', '');

@@ -22,10 +22,10 @@ function attr(html: string, pattern: RegExp): string | undefined {
 }
 
 describe('seo head', () => {
-  it('covers the start screen, the home tour, the editor, the guide hub, 19 sections and a 404', () => {
-    expect(ROUTES).toHaveLength(24);
+  it('covers the start screen, the home tour, the editor, the guide hub, 20 sections and a 404', () => {
+    expect(ROUTES).toHaveLength(26);
     // /editor is an app shell, so it is described but never advertised.
-    expect(SITEMAP_ROUTES).toHaveLength(22);
+    expect(SITEMAP_ROUTES).toHaveLength(24);
   });
 
   it.each(heads)('%s has exactly one title and canonical', (_path, html) => {

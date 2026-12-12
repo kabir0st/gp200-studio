@@ -355,6 +355,23 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     ],
   },
   {
+    id: 'gp1x0',
+    slug: 'gp-150-gp-180',
+    navLabel: 'GP-150 and GP-180',
+    title: 'GP-150 and GP-180 (new, not yet tried on a real pedal)',
+    metaTitle: 'GP-150 and GP-180 Patch Editor (Untested) — GP200 Studio',
+    metaDescription:
+      'Open, edit and back up Valeton GP-150 and GP-180 patches in your browser. New and not yet tried on a real pedal; saving to the pedal is off by default.',
+    blurb: 'Files, backup, reading and live edits for the GP-150 and GP-180. New, not tried on a real pedal.',
+    lastmod: '2026-12-12',
+    faq: [
+      {
+        q: 'Does GP200 Studio work with the GP-150 and GP-180?',
+        a: 'There is a separate page for them. It opens and edits their .prst files, reads and backs up the pedal and sends live knob edits. It has not been tried on a real GP-150 or GP-180 yet, so saving to the pedal is off until you turn it on.',
+      },
+    ],
+  },
+  {
     id: 'requirements',
     slug: 'requirements',
     navLabel: 'Requirements & limits',
