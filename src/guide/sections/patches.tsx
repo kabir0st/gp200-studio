@@ -53,6 +53,18 @@ export function PatchesBody() {
       </p>
       <Shot shot={MANAGER} />
 
+      <H2>User IRs</H2>
+      <p>
+        Under the patch list, the <strong>USER IRS</strong> list shows the names
+        of the pedal&apos;s 20 User IR slots (the cabinet impulse responses you
+        can load yourself), read when you connect. The pedal&apos;s own SnapTone
+        names are listed after them and cannot be changed. Press{' '}
+        <strong>Load IR from WAV…</strong> to put a WAV file into one of the 20
+        slots; the{' '}
+        <A href="/guide/load-ir-from-wav">Load IR from WAV</A> page explains it
+        step by step.
+      </p>
+
       <H2>Copy, paste and swap</H2>
       <p>
         <strong>COPY</strong> reads the selected patch into the app's own

@@ -31,7 +31,7 @@ describe('prerender safety', () => {
   it('renders every route to static markup with no browser globals', async () => {
     const { render, ROUTE_PATHS } = await import('@/prerender/entry-server');
 
-    expect(ROUTE_PATHS).toHaveLength(19);
+    expect(ROUTE_PATHS).toHaveLength(20);
 
     for (const path of ROUTE_PATHS) {
       const page = render(path);
@@ -75,7 +75,7 @@ describe('prerender safety', () => {
 
   /**
    * scripts/prerender.mjs only ever replaces the region between the seo markers.
-   * Anything a shell declares OUTSIDE them survives into all 18 pages verbatim —
+   * Anything a shell declares OUTSIDE them survives into all 20 pages verbatim —
    * so a <title> or canonical added there ships twice on every page, and the
    * head builder's own "exactly one" assertions cannot see it, because they run
    * on headFor()'s string rather than on the composed document.
@@ -147,7 +147,7 @@ describe('prerender safety', () => {
   it('emits a sitemap listing every indexable URL', async () => {
     const { sitemapXml } = await import('@/prerender/entry-server');
     const xml = sitemapXml();
-    expect((xml.match(/<loc>/g) ?? [])).toHaveLength(17);
+    expect((xml.match(/<loc>/g) ?? [])).toHaveLength(18);
     expect(xml).toContain('<loc>https://gp200studio.com/</loc>');
     expect(xml).toContain('<loc>https://gp200studio.com/home</loc>');
     expect(xml).toContain('<loc>https://gp200studio.com/guide/loop-station</loc>');

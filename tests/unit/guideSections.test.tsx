@@ -62,7 +62,7 @@ describe('guide section pages', () => {
     cleanup();
   });
 
-  it('renders a hub that links to all thirteen sections', () => {
+  it('renders a hub that links to all all guide sections', () => {
     const { container } = render(<GuideHub />);
     const hrefs = new Set([...container.querySelectorAll('a')].map((a) => a.getAttribute('href')));
     for (const section of GUIDE_SECTIONS) {

@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button';
 import { PatchPicker } from './PatchPicker';
+import { UserIrDialog } from './UserIrDialog';
+import { USER_IR_SLOTS } from '@/core/userIr';
+import type { UserIrSlotInfo, UserIrUploadOptions, UserIrUploadResult } from '@/core/userIrDevice';
 import { SlotWritePanel } from './SlotWritePanel';
 import { SysExCodec } from '@/core/SysExCodec';
 import {
@@ -75,6 +78,15 @@ export interface PatchManagerSheetProps {
   onExportRequest: () => void;
   /** User-IR slot names enumerated at connect (30 entries; empty offline). */
   userIrNames: string[];
+  /** Read the names of the 20 User IR slots from the pedal. */
+  onReadUserIrSlots: () => Promise<UserIrSlotInfo[]>;
+  /** Load an IR into a User IR slot. */
+  onUploadUserIr: (
+    slot: number,
+    name: string,
+    samples: Int32Array,
+    options: UserIrUploadOptions,
+  ) => Promise<UserIrUploadResult>;
   /** Why the last patch action failed. Shown in the sheet because the app's own
    *  error banner sits behind this dialog's overlay. */
   errorMessage?: string | null;
@@ -127,6 +139,8 @@ export function PatchManagerSheet({
   onImportFile,
   onExportRequest,
   userIrNames,
+  onReadUserIrSlots,
+  onUploadUserIr,
   errorMessage = null,
   onDismissError,
   noticeMessage = null,
@@ -137,6 +151,7 @@ export function PatchManagerSheet({
   const [selection, setSelection] = useState<SlotSelection>(EMPTY_SELECTION);
   const selected = selection.anchor;
   const [irListOpen, setIrListOpen] = useState(false);
+  const [irDialogOpen, setIrDialogOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -278,7 +293,8 @@ export function PatchManagerSheet({
   const closeHandler = useRef<() => void>(() => {});
   useEffect(() => {
     closeHandler.current = () => {
-      if (writing) return;
+      // Esc while the IR loader is open belongs to the loader, not the sheet.
+      if (writing || irDialogOpen) return;
       if (askDiscard) {
         setAskDiscard(false);
       } else if (pending) {
@@ -422,6 +438,7 @@ export function PatchManagerSheet({
   }
 
   return (
+    <>
     <Dialog
       open={open}
       onClose={handleClose}
@@ -530,43 +547,85 @@ export function PatchManagerSheet({
         />
       </div>
 
-      {/* User-IR slots, enumerated once per connect. Read-only: the IR
-          import/rename/delete write side is pending its protocol decode
-          (docs/protocol-capture.md §3). */}
+      {/* User-IR slots, enumerated once per connect. The first 20 are the
+          loadable User IRs; the pedal lists its 10 SnapTone names after them
+          (read-only). Loading a WAV into a User IR slot opens UserIrDialog. */}
       {connected && userIrNames.length > 0 && (
         <div
           className="px-4 py-2 flex-shrink-0"
           style={{ borderBottom: '1px solid var(--border-active)' }}
         >
-          <button
-            type="button"
-            onClick={() => setIrListOpen(!irListOpen)}
-            aria-expanded={irListOpen}
-            className="font-mono-display text-caption flex items-center gap-2"
-            style={{ color: 'var(--text-muted)' }}
-            title="Cabinet impulse responses stored on the device"
-          >
-            {irListOpen && <span aria-hidden="true">▾</span>}
-            {!irListOpen && <span aria-hidden="true">▸</span>}
-            USER IRS ({userIrNames.length})
-          </button>
-          {irListOpen && (
-            <ol
-              className="mt-2 max-h-40 overflow-y-auto grid grid-cols-2 gap-x-4
-                font-mono-display text-caption"
-              style={{ color: 'var(--text-secondary)' }}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <button
+              type="button"
+              onClick={() => setIrListOpen(!irListOpen)}
+              aria-expanded={irListOpen}
+              className="font-mono-display text-caption flex items-center gap-2 min-h-10"
+              style={{ color: 'var(--text-muted)' }}
+              title="Cabinet impulse responses stored on the device"
             >
-              {userIrNames.map((irName, slotPosition) => (
-                // index IS the identity here: User-IR slots are positional on
-                // the device, and duplicate default names are expected
-                <li key={slotPosition} className="flex gap-2 py-0.5">
-                  <span style={{ color: 'var(--text-muted)' }}>
-                    {String(slotPosition + 1).padStart(2, '0')}
-                  </span>
-                  <span className="truncate">{irName || '—'}</span>
-                </li>
-              ))}
-            </ol>
+              {irListOpen && <span aria-hidden="true">▾</span>}
+              {!irListOpen && <span aria-hidden="true">▸</span>}
+              USER IRS ({userIrNames.slice(0, USER_IR_SLOTS).length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setIrDialogOpen(true)}
+              disabled={writing}
+              className="font-mono-display text-caption min-h-10 px-2 rounded border border-border-active
+                hover:border-accent hover:text-accent disabled:opacity-40"
+              style={{ color: 'var(--text-secondary)' }}
+              title="Put an impulse response from a .wav file into one of the 20 User IR slots"
+            >
+              Load IR from WAV…
+            </button>
+          </div>
+          {irListOpen && (
+            <>
+              <ol
+                aria-label="User IRs"
+                className="mt-2 max-h-40 overflow-y-auto grid grid-cols-2 gap-x-4
+                  font-mono-display text-caption"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {userIrNames.slice(0, USER_IR_SLOTS).map((irName, slotPosition) => (
+                  // index IS the identity here: User-IR slots are positional on
+                  // the device, and duplicate default names are expected
+                  <li key={slotPosition} className="flex gap-2 py-0.5 min-w-0">
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {String(slotPosition + 1).padStart(2, '0')}
+                    </span>
+                    <span className="truncate">{irName || '—'}</span>
+                  </li>
+                ))}
+              </ol>
+              {userIrNames.length > USER_IR_SLOTS && (
+                <>
+                  <p
+                    className="font-mono-display text-caption mt-2"
+                    style={{ color: 'var(--text-muted)' }}
+                    title="Read-only: the pedal's SnapTone names"
+                  >
+                    SNAPTONES ({userIrNames.length - USER_IR_SLOTS})
+                  </p>
+                  <ol
+                    aria-label="SnapTones"
+                    className="mt-1 max-h-40 overflow-y-auto grid grid-cols-2 gap-x-4
+                      font-mono-display text-caption"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {userIrNames.slice(USER_IR_SLOTS).map((irName, i) => (
+                      <li key={i} className="flex gap-2 py-0.5 min-w-0">
+                        <span style={{ color: 'var(--text-muted)' }}>
+                          {String(i + 1).padStart(2, '0')}
+                        </span>
+                        <span className="truncate">{irName || '—'}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              )}
+            </>
           )}
         </div>
       )}
@@ -1078,5 +1137,13 @@ export function PatchManagerSheet({
       )}
       </div>
     </Dialog>
+    <UserIrDialog
+      open={open && irDialogOpen}
+      onClose={() => setIrDialogOpen(false)}
+      connected={connected}
+      readSlots={onReadUserIrSlots}
+      upload={onUploadUserIr}
+    />
+    </>
   );
 }

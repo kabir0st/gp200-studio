@@ -26,7 +26,7 @@ export function LandingFaq() {
       <div className="lp-section-head lp-reveal">
         <h2 id="lp-faq-title" className="lp-h2">Questions</h2>
         <p className="lp-section-sub">
-          The rest are answered across the <a href="/guide">thirteen guide sections</a>.
+          The rest are answered across the <a href="/guide">fifteen guide sections</a>.
         </p>
       </div>
       <div className="lp-faq-list">

@@ -1203,6 +1203,8 @@ function App() {
         onImportFile={handleFile}
         onExportRequest={() => setShowExportDialog(true)}
         userIrNames={midiDevice.userIrNames}
+        onReadUserIrSlots={midiDevice.readUserIrSlots}
+        onUploadUserIr={midiDevice.uploadUserIr}
         errorMessage={loadError}
         onDismissError={() => setLoadError(null)}
         noticeMessage={batchNotice}
