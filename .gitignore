@@ -41,3 +41,4 @@ dumps
 
 # Cloudflare Wrangler local state / cache
 .wrangler
+new_reference_projects
