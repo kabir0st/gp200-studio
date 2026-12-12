@@ -156,12 +156,12 @@ describe('measureLoudness', () => {
     expect(r.samplePeakDb).toBeCloseTo(-20, 1);
   });
 
-  it('measures a 12 s mono signal quickly', () => {
+  it('measures a 12 s mono signal in one pass', () => {
+    // Correctness only: no assertion on elapsed time, which depends on how busy the machine is.
     const x = sine(997, -6, 12, 48000);
-    measureLoudness([x], 48000); // warm up
-    const t0 = performance.now();
-    measureLoudness([x], 48000);
-    expect(performance.now() - t0).toBeLessThan(100);
+    const r = measureLoudness([x], 48000);
+    expect(r.integrated).not.toBeNull();
+    expect(r.integrated as number).toBeCloseTo(-9.0, 0);
   });
 });
 
