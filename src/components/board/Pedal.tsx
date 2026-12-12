@@ -12,6 +12,7 @@ import { ModuleGlyph } from './ModuleGlyph';
 import { PedalKnob } from './PedalKnob';
 import { PedalFader } from './PedalFader';
 import { ComboSelect, MiniSwitch } from './MiniSwitch';
+import { useToneNamesVersion } from '@/hooks/useToneNamesVersion';
 
 export interface PedalProps {
   slot: EffectSlot;
@@ -59,6 +60,7 @@ export function Pedal({
   chainLength,
   onFindPatches,
 }: PedalProps) {
+  useToneNamesVersion(); // re-render when a User IR or SnapTone is renamed
   const [dragging, setDragging] = useState(false);
 
   const effectName = getEffectName(slot.effectId);

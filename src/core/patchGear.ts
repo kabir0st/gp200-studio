@@ -10,7 +10,7 @@
 // so SnapTone shows many times); blockModelOptions uses the same call and then
 // folds equal names into one option.
 
-import { EFFECT_MAP, getEffectsByModule, SLOT_MODULES } from './effectNames';
+import { EFFECT_MAP, getEffectName, getEffectsByModule, SLOT_MODULES } from './effectNames';
 import type { GP200Preset } from './types';
 
 export const BLOCK_COUNT = SLOT_MODULES.length;
@@ -112,6 +112,6 @@ export function isBlockModel(block: number, name: string): boolean {
 /** Every effect id that displays as `name` (they count as one model). */
 export function effectIdsNamed(name: string): number[] {
   return Object.entries(EFFECT_MAP)
-    .filter(([, info]) => info.name === name)
+    .filter(([id]) => getEffectName(Number(id)) === name)
     .map(([id]) => Number(id));
 }

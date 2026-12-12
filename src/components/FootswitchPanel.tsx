@@ -8,6 +8,7 @@ import {
   ctrlCountFor,
   type DeviceModelId,
 } from '@/core/deviceModel';
+import { useToneNamesVersion } from '@/hooks/useToneNamesVersion';
 
 interface FootswitchPanelProps {
   preset: GP200Preset;
@@ -225,6 +226,7 @@ export function FootswitchPanel({
   deviceModel = DEFAULT_DEVICE_MODEL,
   onDeviceModelChange,
 }: FootswitchPanelProps) {
+  useToneNamesVersion(); // re-render when a User IR or SnapTone is renamed
   const [selectedCtrl, setSelectedCtrl] = useState(0);
   // Switching to a model with fewer switches must not leave the editor
   // pointing at a switch that is no longer drawn.

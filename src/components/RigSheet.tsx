@@ -2,6 +2,7 @@ import { getEffectName, SLOT_MODULES } from '@/core/effectNames';
 import { patchStyleName } from '@/core/patchStyles';
 import { SysExCodec } from '@/core/SysExCodec';
 import type { GP200Preset } from '@/core/types';
+import { useToneNamesVersion } from '@/hooks/useToneNamesVersion';
 
 interface RigSheetProps {
   preset: GP200Preset;
@@ -34,6 +35,7 @@ function ctrlTargets(blockMask: number): string {
  * PRINT button anywhere in the app is just window.print().
  */
 export function RigSheet({ preset, currentSlot, presetNames }: RigSheetProps) {
+  useToneNamesVersion(); // re-render when a User IR or SnapTone is renamed
   const namedSlots = presetNames
     .map((name, slot) => ({ slot, name }))
     .filter((entry) => entry.name !== null && entry.name !== '');

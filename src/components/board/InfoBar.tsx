@@ -4,6 +4,7 @@ import { getEffectName, getSlotModule } from '@/core/effectNames';
 import { EFFECT_DESCRIPTIONS } from '@/core/effectDescriptions';
 import { getBodySpec } from './boardPalette';
 import type { PedalArtEntry } from './pedalManifest';
+import { useToneNamesVersion } from '@/hooks/useToneNamesVersion';
 
 interface InfoBarProps {
   /** the slot being inspected (pinned wins over hover); null shows the hint */
@@ -15,6 +16,7 @@ interface InfoBarProps {
 
 /** Persistent strip under the chain strip: what the pedal is based on + what it does. */
 export function InfoBar({ slot, art, pinned, onUnpin }: InfoBarProps) {
+  useToneNamesVersion(); // re-render when a User IR or SnapTone is renamed
   if (!slot) {
     return (
       <div className="info-bar" role="status" aria-live="polite">

@@ -13,6 +13,7 @@ import { PedalArt } from './PedalArt';
 import { MobileKnob } from './MobileKnob';
 import { FocusRail } from './FocusRail';
 import { ParamRow } from './ParamRow';
+import { useToneNamesVersion } from '@/hooks/useToneNamesVersion';
 
 interface PedalEditorScreenProps {
   slot: EffectSlot;
@@ -46,6 +47,7 @@ export function PedalEditorScreen({
   onParamChange,
   onFindPatches,
 }: PedalEditorScreenProps) {
+  useToneNamesVersion(); // re-render when a User IR or SnapTone is renamed
   const [pickerOpen, setPickerOpen] = useState(false);
   /** param the focus rail is pointed at — the last knob touched */
   const [focusIdx, setFocusIdx] = useState<number | null>(null);

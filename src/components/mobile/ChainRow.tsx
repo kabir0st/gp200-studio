@@ -7,6 +7,7 @@ import { getBodySpec } from '@/components/board/boardPalette';
 import { formatValue } from '@/components/board/paramValue';
 import type { PedalArtEntry } from '@/components/board/pedalManifest';
 import { PedalArt } from './PedalArt';
+import { useToneNamesVersion } from '@/hooks/useToneNamesVersion';
 
 interface ChainRowProps {
   slot: EffectSlot;
@@ -61,6 +62,7 @@ export function ChainRow({
   onDragHandleDown,
   dragging,
 }: ChainRowProps) {
+  useToneNamesVersion(); // re-render when a User IR or SnapTone is renamed
   const effectName = getEffectName(slot.effectId);
   // module identity is the physical block, never the effectId (slot 5 is always CAB)
   const moduleName = getSlotModule(slot.slotIndex);
