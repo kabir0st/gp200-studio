@@ -31,7 +31,6 @@ function esr(ref: ArrayLike<number>, y: ArrayLike<number>): number { // best-gai
   const g = xy / (yy || 1); let e = 0; for (let i = SKIP; i < ref.length; i++) { const d = ref[i] - g * y[i]; e += d * d; }
   return 10 * Math.log10((e || 1e-20) / (xx || 1e-20));
 }
-function perms<T>(a: T[]): T[][] { return a.length < 2 ? [a] : a.flatMap((v, i) => perms([...a.slice(0, i), ...a.slice(i + 1)]).map((p) => [v, ...p])); }
 
 const [namPath, cloPath] = process.argv.slice(2);
 const model = parseNam(readFileSync(namPath, 'utf8'));
