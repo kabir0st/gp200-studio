@@ -53,6 +53,60 @@ export function PatchesBody() {
       </p>
       <Shot shot={MANAGER} />
 
+      <H2>Copy, paste and swap</H2>
+      <p>
+        <strong>COPY</strong> reads the selected patch into the app's own
+        clipboard, and <strong>PASTE</strong> writes it over the selected slot
+        (the old patch there is gone, so copy it first if you want it).{' '}
+        <strong>SWAP</strong> exchanges two selected patches straight away. Each
+        of these writes to the pedal as soon as you press it.
+      </p>
+
+      <H2>Rearranging patches</H2>
+      <p>
+        To put patches in a new order, drag them in the list. Nothing is written
+        to the pedal while you do: the list shows a <em>preview</em> of the new
+        order, and the slots that changed are marked. Pick one patch, or several
+        (shift-click a range, ctrl-click one at a time) and drag any of the
+        picked rows: they move together, in the same order. On a phone or
+        tablet, drag by the grip (⠿) at the start of a row, as dragging the row
+        itself scrolls the list. Press <strong>Esc</strong> during a drag to drop
+        nothing.
+      </p>
+      <List>
+        <li>
+          <strong>Keyboard</strong>: select a row and press Alt+Up or Alt+Down to
+          move it, and Ctrl+Z (cmd+Z on a Mac) to undo, Ctrl+Shift+Z or Ctrl+Y
+          to redo. <strong>▲ UP</strong> and <strong>▼ DOWN</strong> move the
+          selected patches one place in the preview, and{' '}
+          <strong>UNDO</strong>, <strong>REDO</strong> and <strong>RESET</strong>{' '}
+          step back through your changes.
+        </li>
+        <li>
+          The <strong>NOW</strong> mark follows the patch you are playing. When
+          you apply, the pedal ends up on that same patch, wherever it went.
+        </li>
+        <li>
+          While there is a preview, the buttons that work on a slot number
+          (activate, open, rename, copy and so on) are switched off, because the
+          numbers no longer match the pedal. Apply or reset first.
+        </li>
+        <li>
+          Closing the manager with a preview asks whether to discard it.
+        </li>
+      </List>
+      <p>
+        Press <strong>APPLY</strong> to write it all in one go. You see what goes
+        where, and <strong>Download a backup</strong> is ticked: the patches
+        about to be replaced are saved to a ZIP first. Writing takes about two
+        seconds per patch, and each is read back to check it. Patches are written
+        in small groups that swap among themselves, so at any moment at most one
+        patch of a group is held only in the app. <strong>Cancel</strong> stops
+        after the current group, never in the middle of one. If a write fails,
+        the app stops, and puts the patch that was in flight on the clipboard so
+        you can <strong>PASTE</strong> it back. The backup has everything too.
+      </p>
+
       <H2>Restoring and erasing</H2>
       <p>
         <strong>RESTORE ZIP</strong> puts the patches of an exported ZIP back

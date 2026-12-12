@@ -36,6 +36,8 @@ export interface SlotFailure {
 export interface SlotReadResult {
   /** Each slot's patch as a file, ready for a ZIP. */
   files: Map<number, ZipEntry>;
+  /** Each slot's patch as decoded. */
+  presets: Map<number, GP200Preset>;
   failed: SlotFailure[];
 }
 
@@ -60,12 +62,13 @@ export async function readSlots(
   device: Pick<SlotBatchDevice, 'readPatch'>,
   { signal, onProgress }: SlotBatchOptions,
 ): Promise<SlotReadResult> {
-  const result: SlotReadResult = { files: new Map(), failed: [] };
+  const result: SlotReadResult = { files: new Map(), presets: new Map(), failed: [] };
   for (const [i, slot] of slots.entries()) {
     if (signal.aborted) break;
     onProgress({ phase: 'Reading', done: i, total: slots.length, slot });
     try {
       const patch = await device.readPatch(slot);
+      result.presets.set(slot, patch);
       result.files.set(slot, {
         name: slotFilename(slot, patch.patchName),
         data: new Uint8Array(new PRSTEncoder().encode({ ...patch, slotIndex: slot })),
@@ -118,6 +121,49 @@ export async function writeSlots(
   return result;
 }
 
+export interface MoveWriteResult extends SlotWriteResult {
+  /** The slot whose old patch now exists only in memory, because its group of
+   *  writes began but did not finish. null when nothing is in that state. */
+  held: number | null;
+}
+
+/** Write groups of patches, each group in the order given. A cancel takes effect
+ *  between groups, never inside one: that would leave a patch nowhere. The first
+ *  failed write stops everything. */
+export async function writeCycles(
+  cycles: SlotWrite[][],
+  device: Pick<SlotBatchDevice, 'pushPreset'>,
+  { signal, onProgress }: SlotBatchOptions,
+): Promise<MoveWriteResult> {
+  const result: MoveWriteResult = { written: [], failed: [], skipped: [], held: null };
+  const total = cycles.reduce((sum, cycle) => sum + cycle.length, 0);
+  let done = 0;
+  let stopped = false;
+  for (const cycle of cycles) {
+    if (stopped || signal.aborted) {
+      result.skipped.push(...cycle.map(({ slot }) => slot));
+      continue;
+    }
+    for (const { slot, preset } of cycle) {
+      if (stopped) {
+        result.skipped.push(slot);
+        continue;
+      }
+      onProgress({ phase: 'Writing', done, total, slot });
+      try {
+        await device.pushPreset({ ...preset, slotIndex: slot }, slot);
+        result.written.push(slot);
+        done++;
+      } catch (err) {
+        result.failed.push({ slot, reason: reasonOf(err) });
+        result.held = cycle[0].slot;
+        stopped = true;
+      }
+    }
+  }
+  return result;
+}
+
 /** What a whole write run did: see useSlotBatch. */
 export interface SlotWriteOutcome extends SlotWriteResult {
   /** Slots left alone because they already held the patch. */
@@ -155,5 +201,43 @@ export function describeOutcome(outcome: SlotWriteOutcome): { complete: boolean;
   }
   if (skipped.length > 0) parts.push(`Stopped before ${SysExCodec.slotToLabel(skipped[0])}`);
   if (backupName) parts.push(`The old contents are in ${backupName}`);
+  return { complete, message: `${parts.join('. ')}.` };
+}
+
+/** What a whole move did: see useSlotBatch. */
+export interface SlotMoveOutcome extends MoveWriteResult {
+  unchanged: number[];
+  backupName: string | null;
+  /** Name of the patch that was in `held`, for the message. */
+  heldName: string | null;
+}
+
+/** The outcome of a move in words, and whether every patch got where it should. */
+export function describeMoveOutcome(outcome: SlotMoveOutcome): { complete: boolean; message: string } {
+  const { written, failed, skipped, unchanged, backupName, held, heldName } = outcome;
+  const complete = failed.length === 0 && skipped.length === 0;
+  const total = written.length + failed.length + skipped.length;
+  const parts: string[] = [];
+  if (total === 0) {
+    parts.push(`Nothing to move, ${patchCount(unchanged.length)} already in place`);
+  } else if (complete) {
+    parts.push(`${patchCount(written.length)} moved`);
+  } else {
+    parts.push(`${written.length} of ${patchCount(total)} moved`);
+  }
+  if (total > 0 && unchanged.length > 0) {
+    parts.push(`${patchCount(unchanged.length)} already in place`);
+  }
+  for (const { slot, reason } of failed) {
+    parts.push(`${SysExCodec.slotToLabel(slot)} failed: ${reason}`);
+  }
+  if (skipped.length > 0) parts.push(`Stopped before ${SysExCodec.slotToLabel(skipped[0])}`);
+  if (backupName) parts.push(`The old contents are in ${backupName}`);
+  if (held !== null) {
+    const name = heldName ? `“${heldName}”` : 'a patch';
+    parts.push(
+      `${name} from ${SysExCodec.slotToLabel(held)} is on the clipboard: paste it to get it back`,
+    );
+  }
   return { complete, message: `${parts.join('. ')}.` };
 }

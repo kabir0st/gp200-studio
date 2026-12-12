@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PatchManagerSheet } from '@/components/PatchManagerSheet';
 import { PRSTEncoder } from '@/core/PRSTEncoder';
 import { createDefaultPreset } from '@/core/defaultPreset';
@@ -32,6 +32,7 @@ function renderSheet(overrides: Partial<Parameters<typeof PatchManagerSheet>[0]>
     onCopySlot: vi.fn().mockResolvedValue(undefined),
     onPasteToSlot: vi.fn().mockResolvedValue(undefined),
     onSwapSlots: vi.fn().mockResolvedValue(undefined),
+    onMoveSlots: vi.fn().mockResolvedValue(true),
     clipboardLabel: null as string | null,
     onRenameSlot: vi.fn().mockResolvedValue(undefined),
     onRefreshNames: vi.fn(),
@@ -42,6 +43,38 @@ function renderSheet(overrides: Partial<Parameters<typeof PatchManagerSheet>[0]>
   };
   const utils = render(<PatchManagerSheet {...props} />);
   return { props, ...utils };
+}
+
+const ROW_HEIGHT = 40;
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const slot = this.dataset?.slot;
+    const top = slot === undefined ? 0 : Number(slot) * ROW_HEIGHT;
+    const height = slot === undefined ? 0 : ROW_HEIGHT;
+    return {
+      top, bottom: top + height, left: 0, right: 300, width: 300, height, x: 0, y: top, toJSON() {},
+    } as DOMRect;
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const rowAt = (slot: number) => document.querySelector<HTMLElement>(`.pp-row[data-slot="${slot}"]`)!;
+const nameAt = (slot: number) => rowAt(slot).querySelector('.pp-name')!.textContent;
+/** The middle of the upper half of a row: dropping there lands before it. */
+const above = (slot: number) => slot * ROW_HEIGHT + 5;
+const pointer = (y: number, pointerType = 'mouse') => ({
+  button: 0, pointerId: 1, pointerType, clientX: 50, clientY: y,
+});
+
+function dragTo(slot: number, y: number, pointerType = 'mouse', from: Element = rowAt(slot)) {
+  fireEvent.pointerDown(from, pointer(slot * ROW_HEIGHT + 20, pointerType));
+  fireEvent.pointerMove(from, pointer(slot * ROW_HEIGHT + 40, pointerType));
+  fireEvent.pointerMove(from, pointer(y, pointerType));
+  fireEvent.pointerUp(from, pointer(y, pointerType));
 }
 
 describe('PatchManagerSheet', () => {
@@ -217,11 +250,15 @@ describe('PatchManagerSheet: selection and arrange', () => {
     expect(props.onSwapSlots).toHaveBeenCalledWith(0, 1);
   });
 
-  it('DOWN swaps the selected patch with the slot below it', () => {
+  it('DOWN only previews the move, and writes nothing', () => {
     const { props } = renderSheet();
     fireEvent.click(screen.getByText('Clean'));
     fireEvent.click(screen.getByRole('button', { name: '▼ DOWN' }));
-    expect(props.onSwapSlots).toHaveBeenCalledWith(0, 1);
+    expect(nameAt(0)).toBe('Crunch');
+    expect(nameAt(1)).toBe('Clean');
+    expect(props.onSwapSlots).not.toHaveBeenCalled();
+    expect(props.onMoveSlots).not.toHaveBeenCalled();
+    expect(screen.getByText('2 patches moved')).toBeTruthy();
   });
 
   it('UP is unavailable on the very first slot', () => {
@@ -362,5 +399,311 @@ describe('PatchManagerSheet: writing many slots (#10, #11)', () => {
     expect(screen.getByText('3 patches written.')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Dismiss message'));
     expect(onDismissNotice).toHaveBeenCalledOnce();
+  });
+});
+
+describe('PatchManagerSheet: rearranging', () => {
+  const unchanged = () => {
+    expect(nameAt(0)).toBe('Clean');
+    expect(nameAt(1)).toBe('Crunch');
+  };
+
+  it('dragging a row to another place previews the order and writes nothing', () => {
+    const { props } = renderSheet();
+    dragTo(0, above(2));
+    expect(nameAt(0)).toBe('Crunch');
+    expect(nameAt(1)).toBe('Clean');
+    expect(rowAt(1).classList.contains('moved')).toBe(true);
+    expect(props.onSwapSlots).not.toHaveBeenCalled();
+    expect(props.onWriteSlots).not.toHaveBeenCalled();
+    expect(props.onMoveSlots).not.toHaveBeenCalled();
+  });
+
+  it('shows a drop line and a ghost while dragging', () => {
+    renderSheet();
+    fireEvent.pointerDown(rowAt(0), pointer(20));
+    fireEvent.pointerMove(rowAt(0), pointer(above(3)));
+    expect(rowAt(3).classList.contains('drop-before')).toBe(true);
+    expect(document.querySelector('.pp-ghost')?.textContent).toBe('Clean');
+    fireEvent.pointerUp(rowAt(0), pointer(above(3)));
+    expect(document.querySelector('.pp-ghost')).toBeNull();
+  });
+
+  it('dragging a selected row moves the whole selection', () => {
+    renderSheet();
+    fireEvent.click(rowAt(0));
+    fireEvent.click(rowAt(1), { shiftKey: true });
+    fireEvent.pointerDown(rowAt(0), pointer(20));
+    fireEvent.pointerMove(rowAt(0), pointer(above(5)));
+    expect(document.querySelector('.pp-ghost')?.textContent).toBe('2 patches');
+    fireEvent.pointerUp(rowAt(0), pointer(above(5)));
+    expect(nameAt(3)).toBe('Clean');
+    expect(nameAt(4)).toBe('Crunch');
+    expect(screen.getByRole('status')).toHaveTextContent('2 selected');
+    expect(rowAt(3).getAttribute('aria-current')).toBe('true');
+  });
+
+  it('a click right after a drag does not select anything', () => {
+    renderSheet();
+    dragTo(0, above(2));
+    fireEvent.click(rowAt(7));
+    expect(rowAt(7).getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('a small wobble is still a click', () => {
+    renderSheet();
+    fireEvent.pointerDown(rowAt(0), pointer(20));
+    fireEvent.pointerMove(rowAt(0), pointer(22));
+    fireEvent.pointerUp(rowAt(0), pointer(22));
+    fireEvent.click(rowAt(0));
+    unchanged();
+    expect(rowAt(0).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('Escape during a drag cancels only the drag', () => {
+    const { props } = renderSheet();
+    fireEvent.pointerDown(rowAt(0), pointer(20));
+    fireEvent.pointerMove(rowAt(0), pointer(above(4)));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(document.querySelector('.pp-ghost')).toBeNull();
+    fireEvent.pointerUp(rowAt(0), pointer(above(4)));
+    unchanged();
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(screen.queryByText('APPLY')).toBeNull();
+  });
+
+  it('a touch drag starts only from the grip', () => {
+    renderSheet();
+    dragTo(0, above(2), 'touch');
+    unchanged();
+    const grip = rowAt(0).querySelector('.pp-grip')!;
+    dragTo(0, above(2), 'touch', grip);
+    expect(nameAt(0)).toBe('Crunch');
+    expect(nameAt(1)).toBe('Clean');
+  });
+
+  it('a touch drag survives the grip losing its implicit pointer capture', () => {
+    renderSheet();
+    const grip = rowAt(0).querySelector('.pp-grip')!;
+    fireEvent.pointerDown(grip, pointer(20, 'touch'));
+    fireEvent.pointerMove(grip, pointer(40, 'touch'));
+    // What a finger does when the row takes the pointer over from the grip.
+    fireEvent.pointerMove(grip, pointer(above(2), 'touch'));
+    fireEvent(grip, new Event('lostpointercapture', { bubbles: true }));
+    fireEvent.pointerUp(grip, pointer(above(2), 'touch'));
+    expect(nameAt(0)).toBe('Crunch');
+  });
+
+  it('losing the pointer capture on the row itself ends the drag', () => {
+    renderSheet();
+    fireEvent.pointerDown(rowAt(0), pointer(20));
+    fireEvent.pointerMove(rowAt(0), pointer(40));
+    fireEvent(rowAt(0), new Event('lostpointercapture'));
+    fireEvent.pointerUp(rowAt(0), pointer(above(2)));
+    unchanged();
+  });
+
+  it('undoes and redoes with the buttons and with Ctrl+Z', () => {
+    renderSheet();
+    expect(screen.getByRole('button', { name: 'UNDO' })).toBeDisabled();
+    dragTo(0, above(2));
+    fireEvent.click(screen.getByRole('button', { name: 'UNDO' }));
+    unchanged();
+    expect(screen.queryByText('APPLY')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'REDO' }));
+    expect(nameAt(0)).toBe('Crunch');
+    fireEvent.keyDown(rowAt(0), { key: 'z', ctrlKey: true });
+    unchanged();
+    fireEvent.keyDown(rowAt(0), { key: 'z', ctrlKey: true, shiftKey: true });
+    expect(nameAt(0)).toBe('Crunch');
+    fireEvent.keyDown(rowAt(0), { key: 'z', ctrlKey: true });
+    fireEvent.keyDown(rowAt(0), { key: 'y', ctrlKey: true });
+    expect(nameAt(0)).toBe('Crunch');
+  });
+
+  it('does not undo from inside the search box', () => {
+    renderSheet();
+    dragTo(0, above(2));
+    fireEvent.keyDown(screen.getByPlaceholderText(/Search patches/), { key: 'z', ctrlKey: true });
+    expect(nameAt(0)).toBe('Crunch');
+  });
+
+  it('RESET goes back to the pedal order, and can be undone', () => {
+    renderSheet();
+    dragTo(0, above(2));
+    fireEvent.click(screen.getByRole('button', { name: 'RESET' }));
+    unchanged();
+    expect(screen.queryByText('APPLY')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'UNDO' }));
+    expect(nameAt(0)).toBe('Crunch');
+  });
+
+  it('Alt+Arrow moves the selection and keeps focus on it', async () => {
+    renderSheet();
+    fireEvent.click(rowAt(0));
+    rowAt(0).focus();
+    fireEvent.keyDown(rowAt(0), { key: 'ArrowDown', altKey: true });
+    expect(nameAt(1)).toBe('Clean');
+    await waitFor(() => expect(document.activeElement).toBe(rowAt(1)));
+    fireEvent.keyDown(rowAt(1), { key: 'ArrowUp', altKey: true });
+    unchanged();
+    await waitFor(() => expect(document.activeElement).toBe(rowAt(0)));
+  });
+
+  it('UP and DOWN move a whole selection in the preview', () => {
+    renderSheet();
+    fireEvent.click(rowAt(0));
+    fireEvent.click(rowAt(1), { shiftKey: true });
+    fireEvent.click(screen.getByRole('button', { name: '▼ DOWN' }));
+    expect(nameAt(1)).toBe('Clean');
+    expect(nameAt(2)).toBe('Crunch');
+    fireEvent.click(screen.getByRole('button', { name: '▲ UP' }));
+    unchanged();
+  });
+
+  it('the NOW marker follows the patch the pedal is on', () => {
+    renderSheet({ currentSlot: 0 });
+    expect(rowAt(0).querySelector('.pp-now')).not.toBeNull();
+    dragTo(0, above(3));
+    expect(rowAt(0).querySelector('.pp-now')).toBeNull();
+    expect(rowAt(2).querySelector('.pp-now')).not.toBeNull();
+    expect(screen.getByText('now: 1C')).toBeTruthy();
+  });
+
+  it('holds back the buttons that act on slots by position until applied', () => {
+    renderSheet({ clipboardLabel: '01-A' });
+    fireEvent.click(rowAt(0));
+    dragTo(0, above(3));
+    fireEvent.click(rowAt(2));
+    const held = ['ACTIVATE', 'OPEN', 'EXPORT', 'RENAME', 'COPY', 'SWAP', 'ERASE',
+      'EXPORT BANK', 'EXPORT ALL', 'RESTORE ZIP', 'REFRESH'];
+    for (const name of held) {
+      const button = screen.getByRole('button', { name });
+      expect(button, name).toBeDisabled();
+      expect(button.title, name).toMatch(/Apply or reset the new order first/);
+    }
+    expect(screen.getByRole('button', { name: /^PASTE/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^IMPORT→/ })).toBeDisabled();
+    fireEvent.doubleClick(rowAt(2));
+  });
+
+  it('double-click does not activate while a new order is pending', () => {
+    const { props } = renderSheet();
+    dragTo(0, above(3));
+    fireEvent.doubleClick(rowAt(2));
+    expect(props.onActivate).not.toHaveBeenCalled();
+  });
+
+  describe('APPLY', () => {
+    const applied = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'APPLY' }));
+      return screen.findByRole('alertdialog');
+    };
+
+    it('lists the moves and sends the order with the backup choice', async () => {
+      const { props } = renderSheet();
+      dragTo(0, above(2));
+      const prompt = await applied();
+      expect(prompt).toHaveTextContent('Move 2 patches to their new slots?');
+      expect(prompt).toHaveTextContent(/two seconds per patch/);
+      const items = within(prompt).getAllByRole('listitem').map((item) => item.textContent);
+      expect(items).toEqual(['1A← Crunchnow: Clean', '1B← Cleannow: Crunch']);
+      fireEvent.click(within(prompt).getByText('WRITE 2 PATCHES'));
+      await waitFor(() => expect(props.onMoveSlots).toHaveBeenCalledOnce());
+      const [order, backup] = props.onMoveSlots.mock.calls[0];
+      expect(order.slice(0, 4)).toEqual([1, 0, 2, 3]);
+      expect(order).toHaveLength(256);
+      expect(backup).toBe(true);
+      await waitFor(() => expect(screen.queryByText('APPLY')).toBeNull());
+      unchanged();
+    });
+
+    it('passes on an unticked backup', async () => {
+      const { props } = renderSheet();
+      dragTo(0, above(2));
+      const prompt = await applied();
+      fireEvent.click(within(prompt).getByLabelText(/Download a backup/));
+      fireEvent.click(within(prompt).getByText('WRITE 2 PATCHES'));
+      await waitFor(() => expect(props.onMoveSlots).toHaveBeenCalled());
+      expect(props.onMoveSlots.mock.calls[0][1]).toBe(false);
+    });
+
+    it('keeps the preview when nothing was written', async () => {
+      const { props } = renderSheet({ onMoveSlots: vi.fn().mockResolvedValue(false) });
+      dragTo(0, above(2));
+      fireEvent.click(within(await applied()).getByText('WRITE 2 PATCHES'));
+      await waitFor(() => expect(props.onMoveSlots).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(nameAt(0)).toBe('Crunch');
+      expect(screen.getByRole('button', { name: 'APPLY' })).toBeTruthy();
+    });
+
+    it('cannot be closed while the move is being written', async () => {
+      let finish = (_done: boolean) => {};
+      const { props } = renderSheet({
+        onMoveSlots: vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; })),
+      });
+      dragTo(0, above(2));
+      fireEvent.click(within(await applied()).getByText('WRITE 2 PATCHES'));
+      expect(screen.getByLabelText('Close patch manager')).toBeDisabled();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(props.onClose).not.toHaveBeenCalled();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      finish(true);
+      await waitFor(() => expect(screen.queryByText('APPLY')).toBeNull());
+    });
+  });
+
+  describe('closing with a pending order', () => {
+    it('asks first, and keeps arranging on request', () => {
+      const { props } = renderSheet();
+      dragTo(0, above(2));
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(props.onClose).not.toHaveBeenCalled();
+      const bar = screen.getByRole('alertdialog', { name: 'Discard the new order?' });
+      const keep = within(bar).getByText('Keep arranging');
+      expect(document.activeElement).toBe(keep);
+      fireEvent.click(keep);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(nameAt(0)).toBe('Crunch');
+    });
+
+    it('the header close button asks too, and Discard resets and closes', () => {
+      const { props } = renderSheet();
+      dragTo(0, above(2));
+      fireEvent.click(screen.getByLabelText('Close patch manager'));
+      expect(props.onClose).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('Discard'));
+      expect(props.onClose).toHaveBeenCalledOnce();
+      unchanged();
+      expect(screen.queryByText('APPLY')).toBeNull();
+    });
+
+    it('closes straight away when the order is unchanged', () => {
+      const { props } = renderSheet();
+      fireEvent.click(screen.getByLabelText('Close patch manager'));
+      expect(props.onClose).toHaveBeenCalledOnce();
+    });
+
+    it('does not hand Dialog a new onClose, which would steal the focus', () => {
+      const { props, rerender } = renderSheet();
+      const search = screen.getByPlaceholderText(/Search patches/);
+      search.focus();
+      rerender(<PatchManagerSheet {...props} onClose={vi.fn()} />);
+      expect(document.activeElement).toBe(search);
+      dragTo(0, above(2));
+      search.focus();
+      rerender(<PatchManagerSheet {...props} onClose={vi.fn()} />);
+      expect(document.activeElement).toBe(search);
+    });
+
+    it('forgets the preview when the sheet is closed from outside', () => {
+      const { props, rerender } = renderSheet();
+      dragTo(0, above(2));
+      rerender(<PatchManagerSheet {...props} open={false} />);
+      rerender(<PatchManagerSheet {...props} open />);
+      unchanged();
+      expect(screen.queryByText('APPLY')).toBeNull();
+    });
   });
 });

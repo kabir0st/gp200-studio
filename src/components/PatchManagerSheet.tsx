@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button';
 import { PatchPicker } from './PatchPicker';
@@ -13,6 +13,21 @@ import {
   type WritePlan,
 } from '@/core/patchBackup';
 import type { SlotBatchProgress } from '@/core/slotBatch';
+import {
+  canRedo,
+  canUndo,
+  identityOrder,
+  initialHistory,
+  isIdentity,
+  movedPositions,
+  moveBlock,
+  positionOf,
+  pushOrder,
+  redoOrder,
+  shiftBlock,
+  undoOrder,
+  type OrderHistory,
+} from '@/core/slotOrder';
 import {
   EMPTY_SELECTION,
   collapseToAnchor,
@@ -46,6 +61,10 @@ export interface PatchManagerSheetProps {
   onPasteToSlot: (slot: number) => Promise<void>;
   /** Exchange the contents of two slots. */
   onSwapSlots: (first: number, second: number) => Promise<void>;
+  /** Put the patches in `order` (order[i] = the slot whose patch goes to slot i),
+   *  downloading what they hold now first if `backup`. Resolves true when the
+   *  pedal was changed, false when nothing was written. */
+  onMoveSlots: (order: number[], backup: boolean) => Promise<boolean>;
   /** Label of whatever is on the clipboard, or null when it is empty. */
   clipboardLabel: string | null;
   onRenameSlot: (slot: number, name: string) => Promise<void>;
@@ -70,9 +89,8 @@ function bankSlotsOf(slot: number): number[] {
   return [base, base + 1, base + 2, base + 3];
 }
 
-/** Stands in for onClose during a run of writes. A fixed function, because
- *  Dialog moves the focus whenever its onClose changes. */
-function ignoreClose() {}
+const HOLD_TITLE = 'Apply or reset the new order first';
+const MOVE_NOTE = 'Writing takes about two seconds per patch. Cancel stops after the current group of swaps, never in the middle of one.';
 
 /**
  * Right-anchored side sheet listing all 256 device slots (64 banks × A–D)
@@ -102,6 +120,7 @@ export function PatchManagerSheet({
   onCopySlot,
   onPasteToSlot,
   onSwapSlots,
+  onMoveSlots,
   clipboardLabel,
   onRenameSlot,
   onRefreshNames,
@@ -130,6 +149,13 @@ export function PatchManagerSheet({
   // Closing the sheet would put the board's knobs back in reach, and turning one
   // mid-write would break the patch being sent.
   const [writing, setWriting] = useState(false);
+  // The order being arranged: order[i] is the slot whose patch sits at position
+  // i. Nothing reaches the pedal until APPLY.
+  const [history, setHistory] = useState<OrderHistory>(initialHistory);
+  const order = history.present;
+  const pending = !isIdentity(order);
+  const [confirmingMove, setConfirmingMove] = useState(false);
+  const [askDiscard, setAskDiscard] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const zipInputRef = useRef<HTMLInputElement>(null);
   const editorFileInputRef = useRef<HTMLInputElement>(null);
@@ -137,12 +163,32 @@ export function PatchManagerSheet({
   const overwriteSlot = pendingImport === 'active' ? currentSlot : pendingImport;
   const namesLoading = namesLoadProgress < 256;
   const bulkRunning = bulkProgress !== null;
-  const actionsDisabled = !connected || selected === null || busy || bulkRunning;
+  const moveDisabled = !connected || selected === null || busy || bulkRunning;
+  const actionsDisabled = moveDisabled || pending;
+  const holdOr = (title: string) => (pending ? HOLD_TITLE : title);
+
+  const previewNames = useMemo(
+    () => (isIdentity(order) ? presetNames : order.map((from) => presetNames[from] ?? null)),
+    [order, presetNames],
+  );
+  const shownCurrent = currentSlot === null ? null : positionOf(order, currentSlot);
+  const movedSet = useMemo(() => new Set(movedPositions(order)), [order]);
+
+  useEffect(() => {
+    if (open && connected) return;
+    setHistory((prev) => (
+      prev.past.length === 0 && prev.future.length === 0 && isIdentity(prev.present)
+        ? prev
+        : initialHistory()
+    ));
+    setConfirmingMove(false);
+    setAskDiscard(false);
+  }, [open, connected]);
 
   let selectedLabel = '';
   if (selected !== null) selectedLabel = SysExCodec.slotToLabel(selected);
   let currentLabel = '-';
-  if (currentSlot !== null) currentLabel = SysExCodec.slotToLabel(currentSlot);
+  if (shownCurrent !== null) currentLabel = SysExCodec.slotToLabel(shownCurrent);
 
   const selectedSlots = slotsOf(selection);
 
@@ -161,7 +207,7 @@ export function PatchManagerSheet({
   }
 
   function handleActivateFromPicker(slot: number) {
-    if (connected) void runBusy(() => onActivate(slot));
+    if (connected && !pending) void runBusy(() => onActivate(slot));
   }
 
   async function runBusy(action: () => Promise<void>) {
@@ -171,6 +217,84 @@ export function PatchManagerSheet({
     } finally {
       setBusy(false);
     }
+  }
+
+  function arrange(result: { order: number[]; positions: number[] }, anchorPosition: number) {
+    if (result.order === order) return;
+    const anchorPatch = order[anchorPosition];
+    const anchor = positionOf(result.order, anchorPatch);
+    setRenaming(false);
+    setHistory((prev) => pushOrder(prev, result.order));
+    setSelection({ anchor, extra: new Set(result.positions.filter((at) => at !== anchor)) });
+  }
+
+  function handleDragMove(draggedSlot: number, insertBefore: number) {
+    const inSelection = selectedSlots.includes(draggedSlot);
+    const positions = inSelection ? selectedSlots : [draggedSlot];
+    arrange(
+      moveBlock(order, positions, insertBefore),
+      inSelection && selected !== null ? selected : draggedSlot,
+    );
+  }
+
+  function nudge(delta: -1 | 1) {
+    if (selected === null) return;
+    arrange(shiftBlock(order, selectedSlots, delta), selected);
+  }
+
+  function resetOrder() {
+    setHistory((prev) => pushOrder(prev, identityOrder()));
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent) {
+    if (!(event.ctrlKey || event.metaKey) || writing) return;
+    const target = event.target as HTMLElement;
+    if (target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT'
+      && !['checkbox', 'radio', 'button'].includes((target as HTMLInputElement).type))) return;
+    const key = event.key.toLowerCase();
+    if (key === 'z' && !event.shiftKey) {
+      event.preventDefault();
+      setHistory(undoOrder);
+    } else if ((key === 'z' && event.shiftKey) || (key === 'y' && event.ctrlKey)) {
+      event.preventDefault();
+      setHistory(redoOrder);
+    }
+  }
+
+  async function confirmMove(backup: boolean) {
+    setConfirmingMove(false);
+    setWriting(true);
+    try {
+      await runBusy(async () => {
+        if (await onMoveSlots(order, backup)) setHistory(initialHistory());
+      });
+    } finally {
+      setWriting(false);
+    }
+  }
+
+  // Dialog moves the focus whenever its onClose changes, so what it gets is a
+  // fixed function that calls the latest handler.
+  const closeHandler = useRef<() => void>(() => {});
+  useEffect(() => {
+    closeHandler.current = () => {
+      if (writing) return;
+      if (askDiscard) {
+        setAskDiscard(false);
+      } else if (pending) {
+        setAskDiscard(true);
+      } else {
+        onClose();
+      }
+    };
+  });
+  const handleClose = useCallback(() => closeHandler.current(), []);
+
+  function discardAndClose() {
+    setHistory(initialHistory());
+    setAskDiscard(false);
+    setConfirmingMove(false);
+    onClose();
   }
 
   function startRename() {
@@ -300,7 +424,7 @@ export function PatchManagerSheet({
   return (
     <Dialog
       open={open}
-      onClose={writing ? ignoreClose : onClose}
+      onClose={handleClose}
       title="Patch Manager"
       placement="right"
       maxWidth="max-w-2xl"
@@ -308,6 +432,8 @@ export function PatchManagerSheet({
       className="flex flex-col"
       closeOnOverlayClick={!busy && !bulkRunning}
     >
+      {/* display: contents keeps the sheet's flex column; this only catches keys */}
+      <div className="contents" onKeyDown={handleKeyDown}>
       {/* Header */}
       <div
         className="flex items-center gap-3 px-4 py-3 flex-shrink-0"
@@ -334,16 +460,16 @@ export function PatchManagerSheet({
         <button
           type="button"
           onClick={onRefreshNames}
-          disabled={!connected || namesLoading || namesSyncing || bulkRunning}
+          disabled={!connected || namesLoading || namesSyncing || bulkRunning || pending}
           className="font-mono-display text-caption px-2 py-0.5 rounded disabled:opacity-40"
           style={{ border: '1px solid rgba(0,0,0,0.20)', color: 'var(--text-muted)' }}
-          title="Re-read all slot names from the device"
+          title={holdOr('Re-read all slot names from the device')}
         >
           REFRESH
         </button>
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleClose}
           disabled={writing}
           className="ml-auto disabled:opacity-40"
           aria-label="Close patch manager"
@@ -370,18 +496,18 @@ export function PatchManagerSheet({
           variant="secondary"
           // It saves to the patch the pedal is on, which mid-run is whichever
           // one is being written.
-          disabled={busy || bulkRunning}
+          disabled={busy || bulkRunning || pending}
           onClick={() => editorFileInputRef.current?.click()}
-          title="Load a .prst file into the editor (pushes + saves to the pedal when connected)"
+          title={holdOr('Load a .prst file into the editor (pushes + saves to the pedal when connected)')}
         >
           IMPORT .PRST
         </Button>
         <Button
           size="sm"
           variant="secondary"
-          disabled={writing}
+          disabled={writing || pending}
           onClick={handleEditorExport}
-          title="Name and download the editor's current patch as a .prst file"
+          title={holdOr("Name and download the editor's current patch as a .prst file")}
         >
           EXPORT .PRST
         </Button>
@@ -482,13 +608,19 @@ export function PatchManagerSheet({
       {/* Patch browser */}
       <div className="flex-1 min-h-0 flex flex-col px-2 pb-2">
         <PatchPicker
-          presetNames={presetNames}
+          presetNames={previewNames}
           namesLoadProgress={namesLoadProgress}
-          currentSlot={currentSlot}
+          currentSlot={shownCurrent}
           selected={selected}
           multiSelected={selection.extra}
           onSelect={handleSelect}
           onActivate={handleActivateFromPicker}
+          reorder={{
+            moved: movedSet,
+            onMove: handleDragMove,
+            onNudge: nudge,
+            disabled: !connected || busy || bulkRunning || writing || confirmingMove,
+          }}
         />
       </div>
 
@@ -528,7 +660,7 @@ export function PatchManagerSheet({
 
       {/* Selected-slot actions */}
       <div
-        className="px-4 py-3 space-y-2 flex-shrink-0"
+        className="px-4 py-3 space-y-2 flex-shrink-0 max-h-[40dvh] overflow-y-auto"
         style={{ borderTop: '1px solid var(--border-active)' }}
       >
         {renaming && selected !== null && (
@@ -558,6 +690,69 @@ export function PatchManagerSheet({
             <Button size="sm" onClick={() => void commitRename()}>OK</Button>
           </div>
         )}
+        {/* The new order is only a preview until APPLY. Drag rows, or press
+            Alt+Up and Alt+Down; Ctrl/Cmd+Z undoes. */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span
+            className="font-mono-display text-caption"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            ARRANGE
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!canUndo(history) || writing}
+            onClick={() => setHistory(undoOrder)}
+            title="Undo the last move (Ctrl+Z)"
+          >
+            UNDO
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!canRedo(history) || writing}
+            onClick={() => setHistory(redoOrder)}
+            title="Redo (Ctrl+Shift+Z)"
+          >
+            REDO
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!pending || writing}
+            onClick={resetOrder}
+            title="Back to the order the pedal has"
+          >
+            RESET
+          </Button>
+          {pending && (
+            <>
+              <span
+                className="font-mono-display text-caption"
+                style={{ color: 'var(--text-secondary)' }}
+                aria-live="polite"
+              >
+                {movedSet.size === 1 ? '1 patch moved' : `${movedSet.size} patches moved`}
+              </span>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={!connected || busy || bulkRunning || writing}
+                onClick={() => {
+                  setPendingWrite(null);
+                  setPendingImport(null);
+                  setAskDiscard(false);
+                  setConfirmingMove(true);
+                }}
+                title="Write the new order to the pedal"
+              >
+                APPLY
+              </Button>
+            </>
+          )}
+        </div>
+
         <div className="flex flex-wrap gap-1.5">
           <Button
             size="sm"
@@ -565,7 +760,7 @@ export function PatchManagerSheet({
             onClick={() => {
               if (selected !== null) void runBusy(() => onActivate(selected));
             }}
-            title="Switch the device to this slot"
+            title={holdOr('Switch the device to this slot')}
           >
             ACTIVATE
           </Button>
@@ -575,7 +770,7 @@ export function PatchManagerSheet({
             onClick={() => {
               if (selected !== null) void runBusy(() => onOpenInEditor(selected));
             }}
-            title="Pull this slot into the editor"
+            title={holdOr('Pull this slot into the editor')}
           >
             OPEN
           </Button>
@@ -585,7 +780,7 @@ export function PatchManagerSheet({
             onClick={() => {
               if (selected !== null) void runBusy(() => onExportSlot(selected));
             }}
-            title="Download this slot as a .prst file"
+            title={holdOr('Download this slot as a .prst file')}
           >
             EXPORT
           </Button>
@@ -593,7 +788,7 @@ export function PatchManagerSheet({
             size="sm"
             disabled={actionsDisabled}
             onClick={() => fileInputRef.current?.click()}
-            title="Import a .prst file into this slot. Pick several to fill the slots after it too"
+            title={holdOr('Import a .prst file into this slot. Pick several to fill the slots after it too')}
           >
             IMPORT→{selectedLabel || 'SLOT'}
           </Button>
@@ -601,7 +796,7 @@ export function PatchManagerSheet({
             size="sm"
             disabled={actionsDisabled}
             onClick={startRename}
-            title="Rename this slot (briefly switches patches)"
+            title={holdOr('Rename this slot (briefly switches patches)')}
           >
             RENAME
           </Button>
@@ -643,7 +838,7 @@ export function PatchManagerSheet({
             onClick={() => {
               if (selected !== null) void runBusy(() => onCopySlot(selected));
             }}
-            title="Copy this patch into the app clipboard"
+            title={holdOr('Copy this patch into the app clipboard')}
           >
             COPY
           </Button>
@@ -654,56 +849,40 @@ export function PatchManagerSheet({
             onClick={() => {
               if (selected !== null) void runBusy(() => onPasteToSlot(selected));
             }}
-            title={clipboardLabel
+            title={holdOr(clipboardLabel
               ? `Overwrite ${selectedLabel} with the copied patch (${clipboardLabel})`
-              : 'Copy a patch first'}
+              : 'Copy a patch first')}
           >
             PASTE{clipboardLabel ? ` (${clipboardLabel})` : ''}
           </Button>
           <Button
             size="sm"
             variant="ghost"
-            disabled={selectedSlots.length !== 2 || !connected || busy || bulkRunning}
+            disabled={selectedSlots.length !== 2 || !connected || busy || bulkRunning || pending}
             onClick={() => {
               if (selectedSlots.length === 2) {
                 void runBusy(() => onSwapSlots(selectedSlots[0], selectedSlots[1]));
               }
             }}
-            title="Exchange the two selected patches"
+            title={holdOr('Exchange the two selected patches')}
           >
             SWAP
           </Button>
           <Button
             size="sm"
             variant="ghost"
-            disabled={actionsDisabled || selectedSlots.length !== 1 || selected === 0}
-            onClick={() => {
-              if (selected !== null && selected > 0) {
-                const target = selected - 1;
-                void runBusy(async () => {
-                  await onSwapSlots(target, selected);
-                  setSelection({ anchor: target, extra: new Set() });
-                });
-              }
-            }}
-            title="Swap this patch with the slot above it"
+            disabled={moveDisabled || writing || selectedSlots[0] === 0}
+            onClick={() => nudge(-1)}
+            title="Move the selected patches one place up (preview)"
           >
             ▲ UP
           </Button>
           <Button
             size="sm"
             variant="ghost"
-            disabled={actionsDisabled || selectedSlots.length !== 1 || selected === 255}
-            onClick={() => {
-              if (selected !== null && selected < 255) {
-                const target = selected + 1;
-                void runBusy(async () => {
-                  await onSwapSlots(selected, target);
-                  setSelection({ anchor: target, extra: new Set() });
-                });
-              }
-            }}
-            title="Swap this patch with the slot below it"
+            disabled={moveDisabled || writing || selectedSlots[selectedSlots.length - 1] === 255}
+            onClick={() => nudge(1)}
+            title="Move the selected patches one place down (preview)"
           >
             ▼ DOWN
           </Button>
@@ -714,9 +893,9 @@ export function PatchManagerSheet({
           <Button
             size="sm"
             variant="ghost"
-            disabled={selectedSlots.length < 2 || !connected || busy || bulkRunning}
+            disabled={selectedSlots.length < 2 || !connected || busy || bulkRunning || pending}
             onClick={() => void onExportSlots(selectedSlots)}
-            title="Download every selected slot as .prst files in a ZIP"
+            title={holdOr('Download every selected slot as .prst files in a ZIP')}
           >
             EXPORT SELECTED
           </Button>
@@ -727,27 +906,27 @@ export function PatchManagerSheet({
             onClick={() => {
               if (selected !== null) void onExportSlots(bankSlotsOf(selected));
             }}
-            title="Download this bank (4 slots) as .prst files in a ZIP"
+            title={holdOr('Download this bank (4 slots) as .prst files in a ZIP')}
           >
             EXPORT BANK
           </Button>
           <Button
             size="sm"
             variant="ghost"
-            disabled={!connected || busy || bulkRunning}
+            disabled={!connected || busy || bulkRunning || pending}
             onClick={() => {
               void onExportSlots(Array.from({ length: 256 }, (_, slot) => slot));
             }}
-            title="Download all 256 slots as .prst files in a ZIP"
+            title={holdOr('Download all 256 slots as .prst files in a ZIP')}
           >
             EXPORT ALL
           </Button>
           <Button
             size="sm"
             variant="ghost"
-            disabled={!connected || busy || bulkRunning}
+            disabled={!connected || busy || bulkRunning || pending}
             onClick={() => zipInputRef.current?.click()}
-            title="Put the patches in an exported ZIP back into their slots"
+            title={holdOr('Put the patches in an exported ZIP back into their slots')}
           >
             RESTORE ZIP
           </Button>
@@ -764,7 +943,7 @@ export function PatchManagerSheet({
                 plan: planErase(selectedSlots),
               });
             }}
-            title="Replace every selected patch with a blank one"
+            title={holdOr('Replace every selected patch with a blank one')}
           >
             ERASE
           </Button>
@@ -807,6 +986,48 @@ export function PatchManagerSheet({
           onChange={(e) => void handleZipPick(e)}
         />
       </div>
+
+      {confirmingMove && (
+        <SlotWritePanel
+          title={`Move ${movedSet.size} patches to their new slots?`}
+          plan={{
+            writes: movedPositions(order).map((at) => ({
+              slot: at,
+              preset: { patchName: presetNames[order[at]] ?? '' },
+            })),
+            rejected: [],
+          }}
+          presetNames={presetNames}
+          canWrite={connected && !busy && !bulkRunning}
+          onConfirm={(backup) => void confirmMove(backup)}
+          onCancel={() => setConfirmingMove(false)}
+          note={MOVE_NOTE}
+        />
+      )}
+
+      {askDiscard && (
+        <div
+          role="alertdialog"
+          aria-label="Discard the new order?"
+          className="px-4 py-3 flex-shrink-0"
+          style={{
+            borderTop: '1px solid var(--accent-red, #c05050)',
+            background: 'rgba(192,80,80,0.06)',
+          }}
+        >
+          <p className="font-mono-display text-sm mb-2" style={{ color: 'var(--text-primary)' }}>
+            Discard the new order?
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="ghost" autoFocus onClick={() => setAskDiscard(false)}>
+              Keep arranging
+            </Button>
+            <Button size="sm" variant="danger" onClick={discardAndClose}>
+              Discard
+            </Button>
+          </div>
+        </div>
+      )}
 
       {pendingWrite && (
         <SlotWritePanel
@@ -855,6 +1076,7 @@ export function PatchManagerSheet({
           </div>
         </div>
       )}
+      </div>
     </Dialog>
   );
 }

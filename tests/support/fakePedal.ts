@@ -76,6 +76,8 @@ export class FakePedal {
   /** Save-commits received, accepted or not. */
   readonly saves: { slot: number; name: string; accepted: boolean }[] = [];
   dropUploads: number;
+  /** Slots whose uploads the pedal always ignores, so a write there never lands. */
+  readonly failUploadsTo = new Set<number>();
 
   private deafUntil = 0;
   private partial: { length: number; bytes: number[] } | null = null;
@@ -227,7 +229,7 @@ export class FakePedal {
       return;
     }
     const slot = message[6];
-    if (message[12] !== slot) return;
+    if (message[12] !== slot || this.failUploadsTo.has(slot)) return;
     this.store(slot, message.slice(8));
   }
 
