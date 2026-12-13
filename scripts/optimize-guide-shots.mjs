@@ -6,8 +6,8 @@
  * and 2400 wide. src/guide/Shot.tsx serves those through a <picture>, so the
  * browser fetches roughly a tenth of the bytes the PNGs cost.
  *
- * The PNGs stay in the repo because README.md embeds several of them and
- * GitHub's AVIF support is patchy — but scripts/prerender.mjs deletes them
+ * README.md embeds the WebPs as well. The PNGs are only the source: they are
+ * in .gitignore (over 20 MB a set), and scripts/prerender.mjs deletes them
  * from dist/, so they are never served to a visitor.
  *
  * Run automatically at the end of scripts/capture-guide-shots.mjs, so a
@@ -51,8 +51,7 @@ async function main() {
     const { width } = await sharp(src).metadata();
 
     for (const target of WIDTHS) {
-      // A 2400x98 strip has no meaningful 1200 variant beyond the 2400 one;
-      // withoutEnlargement makes the resize a no-op, so skip the duplicate.
+      // A shot narrower than the target would come out as a duplicate.
       if (target > width) continue;
       const base = join(DIR, `${stem}-${target}`);
       const resized = () => sharp(src).resize({ width: target, withoutEnlargement: true });

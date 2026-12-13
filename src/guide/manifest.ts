@@ -61,9 +61,9 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     title: 'What GP200 Studio does',
     metaTitle: 'Overview: Editing a Valeton GP-200 — GP200 Studio',
     metaDescription:
-      'GP200 Studio is a free, open-source browser editor and loop station for the Valeton GP-200. Edit presets and push them live over USB-MIDI.',
+      'GP200 Studio is a free, open-source browser editor for the Valeton GP-200: edit patches live, back them up, load your own IRs and record loops.',
     blurb: 'What the app is, what it needs, and what it can do without a pedal plugged in.',
-    lastmod: '2026-08-17',
+    lastmod: '2026-12-12',
     faq: [
       {
         q: 'Is GP200 Studio free?',
@@ -84,7 +84,7 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     metaDescription:
       'Your GP-200 signal chain drawn as real stompboxes with patch cables. How the board wraps, scales to your window, and switches stage themes.',
     blurb: 'Your signal chain as physical pedals, with cables, a chain strip and stage lighting.',
-    lastmod: '2026-08-18',
+    lastmod: '2026-12-12',
   },
   {
     id: 'pedals',
@@ -95,7 +95,7 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     metaDescription:
       'Bypass, replace, retune and reorder the GP-200 effect blocks. All 305 effects in a searchable browser, scoped to each block’s module.',
     blurb: 'Bypass, swap, edit and reorder the effect blocks in the chain.',
-    lastmod: '2026-09-25',
+    lastmod: '2026-12-12',
   },
   {
     id: 'deck',
@@ -106,7 +106,7 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     metaDescription:
       'The patch cockpit: name and author, patch volume, pan and tempo, live treadle readouts, audio meters, the tuner and the session top bar.',
     blurb: 'Patch volume, pan, tempo, live treadle readouts, meters and the session top bar.',
-    lastmod: '2026-08-17',
+    lastmod: '2026-12-12',
   },
   {
     id: 'drawers',
@@ -218,7 +218,7 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     title: 'Managing patches',
     metaTitle: 'Managing All 256 Patches & ZIP Backup — GP200 Studio',
     metaDescription:
-      'Browse, search, rename, open and export all 256 GP-200 slots, and back the whole device up to a single .zip file before you change anything.',
+      'Search, rename, rearrange, export and restore all 256 GP-200 slots, back the whole pedal up to one .zip, and see your User IRs and SnapTones.',
     blurb: 'All 256 slots in one searchable list, with per-slot actions, drag-and-drop rearranging and a full ZIP backup.',
     lastmod: '2026-12-12',
     faq: [
@@ -344,9 +344,9 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     title: 'Importing & exporting .prst files',
     metaTitle: 'Importing & Exporting .prst Files — GP200 Studio',
     metaDescription:
-      'Import and export native GP-200 .prst preset files — the same format the official editor uses — with or without a device connected.',
+      'Import and export native GP-200 .prst preset files, one or several at once, the same format the official editor uses, and restore a .zip backup.',
     blurb: 'Native .prst import and export, the same files the official editor writes.',
-    lastmod: '2026-08-17',
+    lastmod: '2026-12-12',
     faq: [
       {
         q: 'What preset file format does GP200 Studio use?',

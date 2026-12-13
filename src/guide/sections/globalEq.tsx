@@ -1,4 +1,14 @@
+import { Shot } from '../Shot';
 import { H2, List, Note } from '../prose';
+import { SHOT_H, SHOT_W, type GuideShot } from '../manifest';
+
+const GRAPH: GuideShot = {
+  src: '/guide/13-global-eq.png',
+  width: SHOT_W,
+  height: SHOT_H,
+  alt: 'The Global EQ graph with six coloured points, the curve of the whole EQ and the dials of band 3',
+  caption: 'The Global EQ: band 3 was just dragged up. The dashed line is the EQ before that change.',
+};
 
 export function GlobalEqBody() {
   return (
@@ -44,6 +54,7 @@ export function GlobalEqBody() {
         The white line is all of them together. After you change something, a
         dashed line shows the EQ as it was before, so you can compare.
       </p>
+      <Shot shot={GRAPH} priority />
 
       <H2>Shaping the sound</H2>
       <List>

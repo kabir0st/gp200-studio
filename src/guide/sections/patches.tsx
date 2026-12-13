@@ -8,7 +8,31 @@ const MANAGER: GuideShot = {
   height: SHOT_H,
   alt: 'The patch manager side sheet listing device slots with the FILE row',
   caption:
-    'The patch manager: all 256 slots with search, plus the FILE row for .prst import and export.',
+    'The patch manager: all 256 slots with search, the FILE row for single .prst files, and the buttons for the selected patch at the bottom.',
+};
+
+const SLOTS: GuideShot = {
+  src: '/guide/18-irs-and-snaptones.png',
+  width: SHOT_W,
+  height: SHOT_H,
+  alt: 'The patch manager with the User IRs and SnapTones list open, each filled slot with a Rename button',
+  caption: 'USER IRS & SNAPTONES: what is in the 20 User IR and 10 SnapTone slots, read from the pedal.',
+};
+
+const REARRANGE: GuideShot = {
+  src: '/guide/15-rearrange.png',
+  width: SHOT_W,
+  height: SHOT_H,
+  alt: 'The patch list with two patches moved up, the changed slots marked MOVED, and an APPLY button',
+  caption: 'A preview of the new order: two patches moved up, five slots marked MOVED. Nothing is written until APPLY.',
+};
+
+const RESTORE: GuideShot = {
+  src: '/guide/16-restore-backup.png',
+  width: SHOT_W,
+  height: SHOT_H,
+  alt: 'The restore question, listing which patch goes into which slot and what is there now',
+  caption: 'RESTORE ZIP: each slot with the patch that would go in and the one that is there now, before anything is written.',
 };
 
 export function PatchesBody() {
@@ -57,12 +81,15 @@ export function PatchesBody() {
       <p>
         The patch manager also has a <strong>SET LISTS</strong> tab, a star on
         every patch for favourites, and live filters above the list. They are
-        explained on the <A href="/guide/set-lists">Set lists</A> page. The search box also finds patches by the amp or effect they use, and every pedal on the board has a button that shows all patches with the same model.
+        explained on the <A href="/guide/set-lists">Set lists</A> page. The
+        search box also finds patches by the amp or effect they use, and every
+        pedal on the board has a button that shows all patches with the same
+        model.
       </p>
 
       <H2>User IRs and SnapTones</H2>
       <p>
-        Under the patch list, the <strong>USER IRS &amp; SNAPTONES</strong>{' '}
+        Above the patch list, the <strong>USER IRS &amp; SNAPTONES</strong>{' '}
         button opens two lists read fresh from the pedal: the 20{' '}
         <strong>User IRs</strong> (the cabinet impulse responses you can load
         yourself) and the 10 <strong>SnapTones</strong>, split into AMP 1-5 and
@@ -91,6 +118,7 @@ export function PatchesBody() {
         in the CAB, AMP and DST effect lists, on the pedals in your chain and in
         the patch filters.
       </p>
+      <Shot shot={SLOTS} />
 
       <H2>Match loudness</H2>
       <p>
@@ -153,6 +181,7 @@ export function PatchesBody() {
         the app stops, and puts the patch that was in flight on the clipboard so
         you can <strong>PASTE</strong> it back. The backup has everything too.
       </p>
+      <Shot shot={REARRANGE} />
 
       <H2>Restoring and erasing</H2>
       <p>
@@ -163,6 +192,7 @@ export function PatchesBody() {
         <strong>ERASE</strong> replaces the selected patches with a blank one
         called INIT, as the pedal has no empty slots.
       </p>
+      <Shot shot={RESTORE} />
       <p>
         Restoring, importing several files and erasing all show you a list of
         what goes where first. Leave <strong>Download a backup</strong> ticked

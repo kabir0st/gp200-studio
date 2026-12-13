@@ -377,8 +377,8 @@ export function PatchManagerSheet({
   const closeHandler = useRef<() => void>(() => {});
   useEffect(() => {
     closeHandler.current = () => {
-      // Esc while the IR loader is open belongs to the loader, not the sheet.
-      if (writing || irDialogOpen || loudnessOpen) return;
+      // Esc while a dialog is open on top belongs to that dialog, not the sheet.
+      if (writing || irDialogOpen || namDialogOpen || loudnessOpen) return;
       if (stage) {
         setStage(false);
       } else if (askDiscard) {
@@ -640,7 +640,7 @@ export function PatchManagerSheet({
           can be renamed). Loading a WAV into a User IR slot opens UserIrDialog. */}
       {connected && userIrNames.length > 0 && (
         <div
-          className="px-4 py-2 flex-shrink-0"
+          className={`px-4 py-2 flex-shrink-0${irListOpen ? ' sm:shrink sm:min-h-32 sm:overflow-y-auto' : ''}`}
           style={{ borderBottom: '1px solid var(--border-active)' }}
         >
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -743,7 +743,9 @@ export function PatchManagerSheet({
       )}
 
       {/* Patch browser */}
-      <div className="flex-1 min-h-[70dvh] sm:min-h-0 flex flex-col px-2 pb-2">
+      <div
+        className={`flex-1 min-h-[70dvh] flex flex-col px-2 pb-2 ${irListOpen ? 'sm:min-h-72' : 'sm:min-h-0'}`}
+      >
         <PatchPicker
           presetNames={previewNames}
           namesLoadProgress={namesLoadProgress}

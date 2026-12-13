@@ -1,5 +1,5 @@
 import { Shot } from '../Shot';
-import { List } from '../prose';
+import { A, List } from '../prose';
 import { SHOT_H, SHOT_W, type GuideShot } from '../manifest';
 
 const PICKER: GuideShot = {
@@ -51,6 +51,13 @@ export function PedalsBody() {
           <strong>Reorder</strong>: drag a pedal into another bay, or focus its{' '}
           <strong>#n</strong> chain number and use the Left/Right arrow keys.
           Blocks animate to their new places, including across a row break.
+        </li>
+        <li>
+          <strong>Find patches with the same effect</strong>: click the small
+          magnifier next to the pedal's <strong>i</strong> button. The patch
+          manager opens with{' '}
+          <A href="/guide/set-lists">a filter for that effect</A>. It needs a
+          connected pedal.
         </li>
       </List>
       <Shot shot={PICKER} priority />

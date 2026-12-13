@@ -1,4 +1,14 @@
+import { Shot } from '../Shot';
 import { A, H2, List, Note } from '../prose';
+import { SHOT_H, SHOT_W, type GuideShot } from '../manifest';
+
+const LOADER: GuideShot = {
+  src: '/guide/21-load-ir.png',
+  width: SHOT_W,
+  height: SHOT_H,
+  alt: 'The Load IR from WAV window with a file chosen, its options, two small graphs and the Hear it button',
+  caption: 'A WAV file ready to load: the options, what the pedal will keep, and the two graphs.',
+};
 
 export function IrLoaderBody() {
   return (
@@ -18,6 +28,7 @@ export function IrLoaderBody() {
         <strong>Load IR from WAV…</strong>. The list under it shows the names of
         the 20 slots, read from the pedal, and lets you rename a filled one.
       </p>
+      <Shot shot={LOADER} priority />
 
       <H2>Which files work</H2>
       <List>

@@ -16,10 +16,11 @@ export function GuideHub() {
       </h1>
       <div className="space-y-3 text-base leading-relaxed text-text-secondary max-w-4xl">
         <p>
-          Everything GP200 Studio can do with a Valeton GP-200, in seventeen
-          sections. GP200 Studio is a free, open-source browser editor and
-          multi-layer loop station for the pedal , no install, no account and no
-          backend, with your presets never leaving your machine.
+          Everything GP200 Studio can do with a Valeton GP-200, in{' '}
+          {GUIDE_SECTIONS.length} sections. GP200 Studio is a free, open-source
+          browser editor and multi-layer loop station for the pedal: no install,
+          no account and no backend, with your presets never leaving your
+          machine.
         </p>
         <p>
           If you are starting from nothing, read{' '}

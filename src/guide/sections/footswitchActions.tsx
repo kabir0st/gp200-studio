@@ -1,4 +1,14 @@
+import { Shot } from '../Shot';
 import { H2, List, Note } from '../prose';
+import { SHOT_H, SHOT_W, type GuideShot } from '../manifest';
+
+const TABLE: GuideShot = {
+  src: '/guide/14-footswitch-actions.png',
+  width: SHOT_W,
+  height: SHOT_H,
+  alt: 'The Footswitch actions tab with a tap and a hold action for each footswitch in Stomp mode',
+  caption: 'The Stomp table: what each footswitch does when you tap it and when you hold it.',
+};
 
 export function FootswitchActionsBody() {
   return (
@@ -41,6 +51,7 @@ export function FootswitchActionsBody() {
         Bank, Drum Patch stepping, Exp1 A/B and Midi. Some actions are not
         offered for every row, the same as on the pedal.
       </p>
+      <Shot shot={TABLE} priority />
 
       <H2>Apply and Discard</H2>
       <p>
