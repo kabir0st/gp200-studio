@@ -137,14 +137,6 @@ and dial in a tone. The pedal's own drums, looper and tuner sit right below it.
 
 ## Set up your footswitches once
 
-<div align="center">
-<img src="https://shop.valeton.net/cdn/shop/products/GP-200_Top_Hi_V01_210923_1500x.png?v=1669282627" alt="Top view of the Valeton GP-200 showing its footswitches and expression pedal" width="88%" />
-<br/>
-<sub>The switches you are assigning. Photo: <a href="https://shop.valeton.net/products/gp-200">Valeton</a></sub>
-</div>
-
-<br/>
-
 Tap a switch, tap the pedals it should turn on and off. One stomp can flip a
 whole group at once. Expression pedals work the same way: pick a knob, set where
 it lands heel down and toe down.
@@ -418,9 +410,9 @@ Bug reports, protocol captures from your own pedal and pull requests are all
 welcome on [GitHub](https://github.com/kabir0st/gp200-studio). If this saved you
 from the 4" screen, [buy me a coffee](https://buymeacoffee.com/kabir0st). ☕
 
-Everything else you see above is a screenshot of the app. GP-200
-and Valeton are their trademarks; this project is not affiliated with or endorsed
-by them.
+Apart from the photo of the pedal, every picture above is a screenshot of the app.
+GP-200 and Valeton are trademarks of their owner; this project is not affiliated
+with or endorsed by Valeton.
 
 Thanks for the initial reverse-engineering groundwork to
 **[phash/gp200editor](https://github.com/phash/gp200editor)**: the `.prst` file
