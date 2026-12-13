@@ -1,4 +1,30 @@
+import { Shot } from '../Shot';
 import { A, H2, List, Note } from '../prose';
+import { SHOT_H, SHOT_W, type GuideShot } from '../manifest';
+
+const LIST: GuideShot = {
+  src: '/guide/19-set-list.png',
+  width: SHOT_W,
+  height: SHOT_H,
+  alt: 'The SET LISTS tab with seven patches in a list called Friday gig',
+  caption: 'The SET LISTS tab: the patches in the order you play them, with the slot of each one.',
+};
+
+const STAGE: GuideShot = {
+  src: '/guide/20-set-list-stage.png',
+  width: SHOT_W,
+  height: SHOT_H,
+  alt: 'The stage view with the patch name Scotland Kiss in large type, PREV and NEXT buttons and the set list',
+  caption: 'The stage view: the patch you are on, two big buttons and the list.',
+};
+
+const FIND: GuideShot = {
+  src: '/guide/17-find-by-gear.png',
+  width: SHOT_W,
+  height: SHOT_H,
+  alt: 'Searching for plexi shows two patches with that name and one that uses a plexi-style amp',
+  caption: 'Type "plexi" and you also get Mr. Brown, which has no plexi in its name but uses such an amp.',
+};
 
 export function SetListsBody() {
   return (
@@ -29,6 +55,7 @@ export function SetListsBody() {
         Each entry is a pedal slot plus the patch name the app remembered when
         you added it.
       </p>
+      <Shot shot={LIST} priority />
 
       <H2>Play through the list</H2>
       <List>
@@ -95,6 +122,7 @@ export function SetListsBody() {
         A Bluetooth page-turner pedal sends these keys, so it can step through
         your set with your foot. <strong>EXIT STAGE</strong> takes you back.
       </p>
+      <Shot shot={STAGE} />
 
       <H2>Keep a copy</H2>
       <Note title="Saved in this browser only">
@@ -165,6 +193,8 @@ export function SetListsBody() {
         A count shows how many patches match, like <strong>12 of 256</strong>.{' '}
         <strong>CLEAR</strong> resets all the filters.
       </p>
+      <Shot shot={FIND} />
+
       <H2>Patches that use this pedal</H2>
       <p>
         On the board, each pedal has a small magnifier button next to its
@@ -178,7 +208,8 @@ export function SetListsBody() {
       <p>
         The app knows the gear of a patch once it has read the patches from the
         pedal when you connect (it also remembers this in the browser). Patches
-        not read yet are counted and mentioned next to the filter, also when you search by gear name: those patches cannot be found until they are read.
+        not read yet are counted and mentioned next to the filter, also when you
+        search by gear name: those patches cannot be found until they are read.
       </p>
 
       <H2>Without a pedal</H2>

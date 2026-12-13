@@ -1,4 +1,14 @@
+import { Shot } from '../Shot';
 import { A, H2, List, Note } from '../prose';
+import { SHOT_H, SHOT_W, type GuideShot } from '../manifest';
+
+const LISTEN: GuideShot = {
+  src: '/guide/22-import-nam.png',
+  width: SHOT_W,
+  height: SHOT_H,
+  alt: 'The Import a NAM model window with three buttons to compare the NAM, the SnapTone and the dry guitar',
+  caption: 'Switch between the original NAM, what the pedal will get and the dry guitar while it plays.',
+};
 
 export function NamImportBody() {
   return (
@@ -9,13 +19,14 @@ export function NamImportBody() {
         <strong>SnapTone</strong>, lets you listen to the result in your
         browser, and writes it into one of the GP-200&apos;s 10 SnapTone slots.
         Turning the file into a SnapTone and listening work without a pedal.
-        Sending needs a connected GP-200. This is a first version, and it has
-        not been compared against a real pedal yet.
+        Sending needs a connected GP-200. We checked it on a real GP-200 with six
+        NAM files: clean and crunchy amps come out close, high-gain ones do not.
       </p>
       <p>
         Open the <strong>PATCHES</strong> button in the top bar (see{' '}
         <A href="/guide/managing-patches">Managing patches</A>), find the{' '}
-        <strong>USER IRS</strong> row and press <strong>Import NAM…</strong>.
+        <strong>USER IRS &amp; SNAPTONES</strong> row and press{' '}
+        <strong>Import NAM…</strong>.
       </p>
 
       <Note title="It is an approximation">
@@ -81,12 +92,14 @@ export function NamImportBody() {
         playing (up to 30 seconds). Nothing is sent to the pedal while you
         listen.
       </p>
+      <Shot shot={LISTEN} priority />
       <p>
         Under the buttons a sentence and a small table say how close the
         SnapTone is to the NAM at three input levels: clean, crunch and loud.
         The numbers describe our model of the SnapTone. We checked on a real
-        GP-200 that it plays like that model, but only with a few NAM files. If the app thinks the match is poor, it says that
-        too, and any warnings are listed below it.
+        GP-200 that it plays like that model, but only with a few NAM files. If
+        the app thinks the match is poor, it says that too, and any warnings are
+        listed below it.
       </p>
 
       <H2>Choosing the slot</H2>

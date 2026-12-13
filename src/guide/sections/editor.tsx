@@ -1,4 +1,5 @@
 import { Shot } from '../Shot';
+import { A } from '../prose';
 import { SHOT_H, SHOT_W, type GuideShot } from '../manifest';
 
 const BOARD: GuideShot = {
@@ -10,14 +11,14 @@ const BOARD: GuideShot = {
     'The pedalboard: two rows of effect blocks wired together, with the control deck below.',
 };
 
-// A wide, short strip rather than a full board capture, so it has no 1200 variant.
-const CHAIN: GuideShot = {
+// A crop: the info bar and the first row of pedals.
+const INFO_BAR: GuideShot = {
   src: '/guide/04-info-bar-chain.png',
-  width: 2400,
-  height: 98,
-  alt: 'The chain strip and info bar showing effect details',
+  width: SHOT_W,
+  height: 510,
+  alt: 'The info bar above the board, naming the Mesa/Boogie Dual Rectifier behind the MESS DUALV block',
   caption:
-    'On a narrow window the chain strip (top) joins the info bar, both reflecting the true signal order and the focused pedal.',
+    'The info bar: point at a pedal and it shows the block, the kind of effect and the real gear it is based on.',
 };
 
 export function EditorBody() {
@@ -31,8 +32,10 @@ export function EditorBody() {
         labeled stub marks where one row hands over to the next. Narrow the
         window far enough and the rows fold into one swipeable line; a chain
         strip then appears at the top as a compact overview, so you can click a
-        block to jump to a pedal that has scrolled out of view. Hovering a pedal
-        , or clicking its <strong>i</strong> , shows its details in the info bar.
+        block to jump to a pedal that has scrolled out of view. Hovering a pedal,
+        or clicking its <strong>i</strong>, shows its details in the info bar.
+        The small magnifier next to the <strong>i</strong> lists{' '}
+        <A href="/guide/set-lists">every patch that uses the same effect</A>.
       </p>
       <p>
         The board also <strong>scales itself to fit your window</strong>: on a
@@ -44,12 +47,12 @@ export function EditorBody() {
         The red rocker switch in the top bar is the <strong>stage lights</strong>.
         Lit means the light stage; flip it off for <strong>dark mode</strong>,
         which dims the room (chassis, chrome, dialogs) while leaving the pedals
-        their own colours , with a suitably unreliable mains flicker on the way.
+        their own colours, with a suitably unreliable mains flicker on the way.
         Your choice is remembered on this device. On a phone the same toggle
         lives at the top of the <strong>DEVICE</strong> tab.
       </p>
       <Shot shot={BOARD} priority />
-      <Shot shot={CHAIN} />
+      <Shot shot={INFO_BAR} />
     </>
   );
 }

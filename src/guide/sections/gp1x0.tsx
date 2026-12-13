@@ -1,4 +1,14 @@
+import { Shot } from '../Shot';
 import { A, H2, List, Note } from '../prose';
+import { SHOT_H, SHOT_W, type GuideShot } from '../manifest';
+
+const PAGE: GuideShot = {
+  src: '/guide/24-gp150-gp180.png',
+  width: SHOT_W,
+  height: SHOT_H,
+  alt: 'The GP-150 and GP-180 page with a GP-180 patch file open and a notice that it is untested',
+  caption: 'The GP-150 and GP-180 page with a patch file open. No pedal is needed for this.',
+};
 
 export function Gp1x0Body() {
   return (
@@ -20,6 +30,7 @@ export function Gp1x0Body() {
         editor never opens a GP-150 or GP-180. A GP-200 patch file (it is
         bigger) is refused on the GP-150/GP-180 page, and the other way round.
       </Note>
+      <Shot shot={PAGE} priority />
 
       <H2>Which pedals work where</H2>
       <List>

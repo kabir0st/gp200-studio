@@ -1,4 +1,4 @@
-import { H2, List } from '../prose';
+import { A, H2, List } from '../prose';
 
 export function DeckBody() {
   return (
@@ -16,9 +16,11 @@ export function DeckBody() {
       <H2>What each control covers</H2>
       <List>
         <li>
-          <strong>VOL</strong> runs 0–100 and is the patch's own output level ,
+          <strong>VOL</strong> runs 0–100 and is the patch's own output level,
           the value Bulk Apply can stamp across a whole bank when one patch
-          jumps out louder than the rest of your set.
+          jumps out louder than the rest of your set. To get a whole group of
+          patches equally loud, use{' '}
+          <A href="/guide/match-loudness">Match loudness</A>.
         </li>
         <li>
           <strong>PAN</strong> runs −50 to +50, centre at 0.
@@ -40,15 +42,17 @@ export function DeckBody() {
         The sticky bar at the top of the screen is the session: connection
         status, the current slot and firmware, a patch stepper, the stage lights
         switch, and the buttons for <strong>LOOP</strong>, <strong>DRUMS</strong>,{' '}
-        <strong>TUNER</strong>, <strong>REMOTE</strong> and{' '}
-        <strong>PATCHES</strong>, plus LOAD / SAVE AS / CONNECT and this guide.
+        <strong>TUNER</strong>, <strong>REMOTE</strong>,{' '}
+        <A href="/guide/global-eq"><strong>GLOBAL EQ</strong></A> and{' '}
+        <A href="/guide/managing-patches"><strong>PATCHES</strong></A>, plus LOAD
+        / SAVE AS / CONNECT and this guide.
       </p>
       <p>
         The distinction worth internalising is that the deck is{' '}
         <em>per patch</em> and the top bar is <em>per session</em>. Everything on
         the deck travels with the patch when you export it or save it to a slot;
         nothing in the top bar does. That is also why the stage lights toggle
-        sits up there rather than on the deck , it is a property of your
+        sits up there rather than on the deck: it is a property of your
         screen, not of your tone.
       </p>
     </>

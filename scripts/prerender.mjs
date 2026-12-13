@@ -139,9 +139,10 @@ function assertNoAssetCollision(paths) {
 }
 
 /* ── 6. Strip the PNGs ─────────────────────────────────────────────────────
- * src/guide/Shot.tsx serves only the AVIF/WebP derivatives. The PNGs stay in
- * the repo because README.md embeds them, but shipping ~13 MB of unused
- * originals would undo the whole image pass. */
+ * src/guide/Shot.tsx serves only the AVIF/WebP derivatives. The PNGs are not in
+ * the repo, but they are still in public/guide/ on the computer that captured
+ * them, and shipping over 20 MB of unused originals would undo the whole image
+ * pass. */
 function stripGuidePngs() {
   const guideDir = join(DIST, 'guide');
   if (!existsSync(guideDir)) return 0;

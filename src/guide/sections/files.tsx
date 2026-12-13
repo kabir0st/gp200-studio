@@ -24,7 +24,7 @@ export function FilesBody() {
 
       <H2>Why the format matters</H2>
       <p>
-        <code>.prst</code> is the GP-200's own preset format , the same files
+        <code>.prst</code> is the GP-200's own preset format, the same files
         Valeton's official editor reads and writes, not a conversion or an
         export. Presets move between the two applications in both directions,
         and patches you download from other players work here unchanged. Nothing
@@ -43,9 +43,16 @@ export function FilesBody() {
       <p>
         The FILE row is a single-patch tool. For everything at once, use the
         bulk ZIP export in{' '}
-        <A href="/guide/managing-patches">the patch manager</A> , the selected
+        <A href="/guide/managing-patches">the patch manager</A>: the selected
         bank, or all 256 slots, in one archive. That is the backup to take before{' '}
         <A href="/guide/bulk-apply">Bulk Apply</A> overwrites anything.
+      </p>
+      <p>
+        <strong>RESTORE ZIP</strong>, also in the patch manager, writes such an
+        archive back to the pedal and skips the patches that are still the same.
+        To bring in several <code>.prst</code> files, select a slot, press{' '}
+        <strong>IMPORT→SLOT</strong> and pick them all: they fill the slots from
+        there on. Both show you what goes where before anything is written.
       </p>
 
       <Shot shot={EXPORT} />

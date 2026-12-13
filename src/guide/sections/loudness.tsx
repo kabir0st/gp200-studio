@@ -1,4 +1,14 @@
+import { Shot } from '../Shot';
 import { A, H2, List, Note } from '../prose';
+import { SHOT_H, SHOT_W, type GuideShot } from '../manifest';
+
+const PLAN: GuideShot = {
+  src: '/guide/23-match-loudness.png',
+  width: SHOT_W,
+  height: SHOT_H,
+  alt: 'The plan for five patches with the measured loudness, the volume now, the new volume and the change',
+  caption: 'The plan: how loud each patch is, and the new volume that would bring it to the target.',
+};
 
 export function LoudnessBody() {
   return (
@@ -71,6 +81,7 @@ export function LoudnessBody() {
         Do not touch the pedal&apos;s volume knob while this runs, and keep
         everything else the same from the first patch to the last.
       </p>
+      <Shot shot={PLAN} priority />
 
       <H2>What the warnings mean</H2>
       <List>

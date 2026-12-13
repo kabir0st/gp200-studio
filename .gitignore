@@ -27,6 +27,9 @@ docs/
 mockups/
 prst/
 
+# Guide screenshots as captured. The AVIF and WebP versions are committed.
+public/guide/*.png
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
