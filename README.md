@@ -371,7 +371,10 @@ npm install
 npm run dev        # http://localhost:5173
 ```
 
-Also available: `npm run build`, `npm run typecheck`, `npm run lint`, `npm run test`.
+Also available: `npm run build`, `npm run typecheck`, `npm run lint`, `npm run test` and `npm run appimage`.
+
+`npm run appimage` builds a standalone Linux AppImage in `dist/`. It may take a while to download dependencies on first run. Afterwards, just run the generated binary, eg `./dist/GP200\ Studio-0.0.0.AppImage`, or copy it to a location to keep it for later use.
+
 </details>
 
 <details>
