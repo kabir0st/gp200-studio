@@ -4,10 +4,12 @@
   "version": "0.0.0",
   "license": "GPL-3.0-only",
   "type": "module",
+  "main": "electron-main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build && node scripts/prerender.mjs",
     "deploy": "npm run build && wrangler deploy",
+    "appimage": "npm run build && electron-builder --linux AppImage",
     "lint": "oxlint",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
@@ -36,6 +38,8 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.3",
     "autoprefixer": "^10.5.3",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "jsdom": "^29.1.1",
     "oxlint": "^1.71.0",
     "playwright": "^1.61.1",
@@ -46,5 +50,19 @@
     "vite": "^8.1.1",
     "vitest": "^4.1.10",
     "wrangler": "^4.123.0"
+  },
+  "build": {
+    "appId": "com.kabir0st.gp200studio",
+    "productName": "GP200 Studio",
+    "files": [
+      "dist/**/*",
+      "electron-main.cjs",
+      "public/icon-512.png"
+    ],
+    "linux": {
+      "target": "AppImage",
+      "icon": "public/icon-512.png",
+      "category": "AudioVideo"
+    }
   }
 }

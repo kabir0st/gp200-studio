@@ -84,7 +84,8 @@ export default defineConfig(() => ({
   //
   // Everything that resolves an asset at runtime still goes through
   // import.meta.env.BASE_URL, so the subfolder case remains a one-line change.
-  base: '/',
+  // ensure JS and CSS assets resolve relatively rather than from /
+  base: './',
   define: {
     __APP_VERSION__: JSON.stringify(appVersion()),
   },
