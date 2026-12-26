@@ -638,7 +638,7 @@ export function PatchManagerSheet({
 
       {/* User IR and SnapTone slots (ToneSlotsPanel, read when opened; filled slots
           can be renamed). Loading a WAV into a User IR slot opens UserIrDialog. */}
-      {connected && userIrNames.length > 0 && (
+      {connected && (userIrNames.length > 0 || onUploadSnapTone) && (
         <div
           className={`px-4 py-2 flex-shrink-0${irListOpen ? ' sm:shrink sm:min-h-32 sm:overflow-y-auto' : ''}`}
           style={{ borderBottom: '1px solid var(--border-active)' }}
