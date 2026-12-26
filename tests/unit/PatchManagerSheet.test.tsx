@@ -59,7 +59,7 @@ beforeEach(() => {
     const top = slot === undefined ? 0 : Number(slot) * ROW_HEIGHT;
     const height = slot === undefined ? 0 : ROW_HEIGHT;
     return {
-      top, bottom: top + height, left: 0, right: 300, width: 300, height, x: 0, y: top, toJSON() {},
+      top, bottom: top + height, left: 0, right: 300, width: 300, height, x: 0, y: top, toJSON() { },
     } as DOMRect;
   });
 });
@@ -269,6 +269,11 @@ describe('PatchManagerSheet', () => {
     expect(screen.queryByText(/USER IRS & SNAPTONES/)).toBeNull();
   });
 
+  it('keeps Import NAM when connected even if the sweep returned no names', () => {
+    renderSheet({ userIrNames: [], onUploadSnapTone: vi.fn() });
+    expect(screen.getByRole('button', { name: /Import NAM/ })).toBeTruthy();
+  });
+
   it('shows bulk progress with a cancel control', () => {
     const { props } = renderSheet({
       bulkProgress: { phase: 'Reading', done: 12, total: 256, slot: 12 },
@@ -465,7 +470,7 @@ describe('PatchManagerSheet: writing many slots (#10, #11)', () => {
   });
 
   it('cannot be closed while patches are being written', async () => {
-    let finish = () => {};
+    let finish = () => { };
     const { props } = renderSheet({
       onWriteSlots: vi.fn(() => new Promise<void>((resolve) => { finish = resolve; })),
     });
@@ -733,7 +738,7 @@ describe('PatchManagerSheet: rearranging', () => {
     });
 
     it('cannot be closed while the move is being written', async () => {
-      let finish = (_done: boolean) => {};
+      let finish = (_done: boolean) => { };
       const { props } = renderSheet({
         onMoveSlots: vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; })),
       });
